@@ -1,0 +1,51 @@
+/* ---------------------------------------------------------------------------
+   Gramma2 overlay UI.
+
+   Every colour comes from the token set below; nothing is declared per element.
+   The popup sits on pages it does not control, so it follows the host page's
+   colour scheme. The dark palette is not an inversion: the accent lifts to stay
+   legible on a dark ground and the deletion hue warms so it does not read as an
+   error state.
+   --------------------------------------------------------------------------- */
+
+:root {
+  --g2-surface: #ffffff;
+  --g2-sunk: #f5f8f6;
+  --g2-ink: #12181a;
+  --g2-ink-2: #5a6661;
+  --g2-ink-3: #8b978f;
+  --g2-line: #e6ebe8;
+  --g2-accent: #0b6e4f;
+  --g2-accent-soft: #e8f3ee;
+  --g2-on-accent: #ffffff;
+  --g2-deleted: #a6402f;
+  --g2-warning: #8a5a12;
+  --g2-warning-soft: #fdf6e7;
+  --g2-shadow:
+    0 1px 1px rgba(16, 24, 20, 0.04),
+    0 8px 24px -6px rgba(16, 24, 20, 0.16),
+    0 0 0 1px rgba(16, 24, 20, 0.06);
+  --g2-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --g2-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --g2-surface: #171b19;
+    --g2-sunk: #1e2321;
+    --g2-ink: #e9efec;
+    --g2-ink-2: #9daaa3;
+    --g2-ink-3: #75837c;
+    --g2-line: #2b332f;
+    --g2-accent: #56c79c;
+    --g2-accent-soft: #172b23;
+    --g2-on-accent: #08130e;
+    --g2-deleted: #e08c7c;
+    --g2-warning: #e0b25f;
+    --g2-warning-soft: #2a2418;
+    --g2-shadow:
+      0 1px 1px rgba(0, 0, 0, 0.3),
+      0 10px 30px -6px rgba(0, 0, 0, 0.55),
+      0 0 0 1px rgba(255, 255, 255, 0.07);
+  }
+}

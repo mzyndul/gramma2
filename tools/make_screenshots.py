@@ -40,6 +40,7 @@ LOCK_FILE = Path(__file__).resolve().parent / "screenshots.lock"
 SCREENSHOT_INPUTS = [
     "extension/content.js",
     "extension/styles.css",
+    "extension/tokens.css",
     "extension/popup.html",
     "extension/popup.js",
     "demo/index.html",
