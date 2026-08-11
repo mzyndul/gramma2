@@ -473,10 +473,27 @@ def no_codex(mock_models):
 
 @pytest.fixture(scope="session")
 def extension_id(browser_context):
-    """Discover the installed extension's ID from a service worker URL."""
-    for sw in browser_context.service_workers:
-        url = sw.url
-        # chrome-extension://<id>/background.js
-        if url.startswith("chrome-extension://") and "background.js" in url:
-            return url.split("/")[2]
+    """Discover the installed extension's ID from its service worker URL.
+
+    Wait rather than reading the list once: the worker is not always registered
+    by the time the first test runs. Locally it usually is, so a single read
+    passed for a long time; on a cold CI runner it lags behind context startup
+    and every test failed here.
+
+    wait_for_event alone will not do either — it never fires if the worker
+    registered before the wait began — so re-check the list on each pass.
+    """
+    deadline = time.monotonic() + 30
+    while True:
+        for sw in browser_context.service_workers:
+            url = sw.url
+            # chrome-extension://<id>/background.js
+            if url.startswith("chrome-extension://") and "background.js" in url:
+                return url.split("/")[2]
+        if time.monotonic() >= deadline:
+            break
+        try:
+            browser_context.wait_for_event("serviceworker", timeout=2000)
+        except Exception:
+            pass
     raise RuntimeError("Could not discover Gramma2 extension ID from service workers")

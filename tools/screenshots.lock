@@ -7,6 +7,6 @@
     "extension/styles.css": "a6771e8d3b94e23ceb9667b15fdffda3a05b235d734b6ac17500fd616c3c06b2",
     "extension/tokens.css": "342ca7335f04764a846d663c9c7b7b751cef23d8584b524ed245a5f06b8aab81",
     "tools/demo_corrections.json": "7022f9427372189727823d54d55b083347a9d830088e22755d81afbd6cf2e1f6",
-    "tools/make_screenshots.py": "36401233259bb5f91c66a102f18374b141b3bef256cfb97f47c8b4e90921c958"
+    "tools/make_screenshots.py": "437780bcb98a566e6357e5186e63f56636a0042d4a5beda0eec702feffe84223"
   }
 }

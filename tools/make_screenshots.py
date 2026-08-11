@@ -172,9 +172,20 @@ def free_port():
 
 
 def extension_id(context):
-    for sw in context.service_workers:
-        if sw.url.startswith("chrome-extension://") and "background.js" in sw.url:
-            return sw.url.split("/")[2]
+    """Same wait as the test fixture: the worker may not be registered yet."""
+    import time
+
+    deadline = time.monotonic() + 30
+    while True:
+        for sw in context.service_workers:
+            if sw.url.startswith("chrome-extension://") and "background.js" in sw.url:
+                return sw.url.split("/")[2]
+        if time.monotonic() >= deadline:
+            break
+        try:
+            context.wait_for_event("serviceworker", timeout=2000)
+        except Exception:
+            pass
     raise RuntimeError("could not discover the extension id")
 
 
