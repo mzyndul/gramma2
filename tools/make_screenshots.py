@@ -32,6 +32,45 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
 CORRECTIONS_FILE = Path(__file__).resolve().parent / "demo_corrections.json"
+LOCK_FILE = Path(__file__).resolve().parent / "screenshots.lock"
+
+# Everything that changes how the screenshots look. manifest.json is left out
+# on purpose: its version bumps on every edit and would make the lock stale
+# without anything visual having moved.
+SCREENSHOT_INPUTS = [
+    "extension/content.js",
+    "extension/styles.css",
+    "extension/popup.html",
+    "extension/popup.js",
+    "demo/index.html",
+    "tools/make_screenshots.py",
+    "tools/demo_corrections.json",
+]
+
+
+def input_hashes(repo=None):
+    """Hash each input that affects how the screenshots look.
+
+    A content hash rather than git history: CI checks out shallow, so `git log`
+    on a path returns nothing there.
+    """
+    import hashlib
+
+    root = Path(repo) if repo else REPO
+    out = {}
+    for rel in SCREENSHOT_INPUTS:
+        path = root / rel
+        digest = hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else "missing"
+        out[rel] = digest
+    return out
+
+
+def write_lock():
+    LOCK_FILE.write_text(
+        json.dumps({"inputs": input_hashes()}, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    print(f"  wrote {LOCK_FILE.name}")
 OUT_DIR = REPO / "assets"
 EXTENSION = REPO / "extension"
 
@@ -344,6 +383,7 @@ def main():
     shutil.rmtree(user_data_dir, ignore_errors=True)
     server.shutdown()
     corrections.save()
+    write_lock()
 
     if corrections.missing:
         print("\nMissing corrections (re-run with --record):")

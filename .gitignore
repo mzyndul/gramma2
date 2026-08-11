@@ -5,7 +5,8 @@ __pycache__/
 *.egg-info/
 dist/
 build/
-.claude/
+.claude/*
+!.claude/skills/
 logs/
 .env
 assets/demo.mp4
