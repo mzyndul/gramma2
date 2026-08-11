@@ -52,11 +52,67 @@ function detectPageContext() {
 }
 
 const MODEL_STORAGE_DEFAULTS = { enabledModels: [], cachedModels: [] };
+
+const CONTEXT_GONE_MESSAGE = "Gramma2 was updated — reload this page to continue.";
+
+/**
+ * Reloading an unpacked extension leaves the previous content script running in
+ * already-open tabs with dead chrome.* handles. Touching them throws
+ * "Extension context invalidated", which surfaced as an uncaught error.
+ */
+function extensionContextValid() {
+  try {
+    return Boolean(chrome.runtime && chrome.runtime.id);
+  } catch (e) {
+    return false;
+  }
+}
+
+function sendToBackground(message, callback) {
+  if (!extensionContextValid()) {
+    callback({ error: CONTEXT_GONE_MESSAGE });
+    return;
+  }
+  try {
+    chrome.runtime.sendMessage(message, (response) => {
+      // Reading lastError also stops Chrome logging it as unchecked.
+      const failure = chrome.runtime.lastError;
+      if (failure) {
+        callback({ error: failure.message || CONTEXT_GONE_MESSAGE });
+        return;
+      }
+      callback(response);
+    });
+  } catch (e) {
+    callback({ error: CONTEXT_GONE_MESSAGE });
+  }
+}
+
+function storageGet(defaults, callback) {
+  if (!extensionContextValid()) return;
+  try {
+    chrome.storage.local.get(defaults, (result) => {
+      if (chrome.runtime.lastError) return;
+      callback(result);
+    });
+  } catch (e) {
+    // Nothing to recover: the tab needs a reload either way.
+  }
+}
+
+function storageSet(values) {
+  if (!extensionContextValid()) return;
+  try {
+    chrome.storage.local.set(values);
+  } catch (e) {
+    // As above.
+  }
+}
 // Show block review as an inline word diff rather than before/after boxes.
 let _diffView = true;
 
 // Load toggles from storage at startup
-chrome.storage.local.get(
+storageGet(
   { debugEnabled: false, enabled: true, diffView: true, ...MODEL_STORAGE_DEFAULTS },
   (result) => {
     _debugEnabled = result.debugEnabled;
@@ -82,7 +138,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     }
   }
   if (changes.enabledModels || changes.cachedModels) {
-    chrome.storage.local.get(MODEL_STORAGE_DEFAULTS, (result) => {
+    storageGet(MODEL_STORAGE_DEFAULTS, (result) => {
       setModelTabs(buildModelTabs(result.enabledModels, result.cachedModels));
     });
   }
@@ -195,7 +251,7 @@ function getDebugBlockSnapshot(block) {
 
 function debugLog(event, payload) {
   if (!isDebugLoggingEnabled()) return;
-  chrome.runtime.sendMessage({
+  sendToBackground({
     action: "debug-log",
     session_id: ensureDebugSessionId(),
     event,
@@ -1118,6 +1174,12 @@ function positionIcon(el) {
   // Guard here rather than at each call site: focusout re-shows the icon when
   // focus moves between editable elements, which bypasses the focusin check.
   if (!_enabled) return;
+  // A stale content script left behind by an extension reload can do nothing
+  // useful, so stop offering the icon rather than failing on click.
+  if (!extensionContextValid()) {
+    hideIcon();
+    return;
+  }
   const selRect = getSelectionRect(el);
   const elRect = el.getBoundingClientRect();
   const iconWidth = iconEl.offsetWidth || 32;
@@ -1723,7 +1785,7 @@ function generateWithBackend(target) {
     if (ctx) msg.context = ctx;
   }
 
-  chrome.runtime.sendMessage(msg, (response) => {
+  sendToBackground(msg, (response) => {
     if (requestId !== pendingRequestId) return;
     debugLog("backend_response", {
       mode: selectionRange ? "selection" : "whole",
@@ -1777,7 +1839,7 @@ function generateWithBackendRichSelection(target, entries) {
     if (ctx) msg.context = ctx;
   }
 
-  chrome.runtime.sendMessage(msg, (response) => {
+  sendToBackground(msg, (response) => {
     if (requestId !== pendingRequestId) return;
     debugLog("backend_response", {
       mode: "rich-selection",
@@ -2045,7 +2107,7 @@ function generateBatchWithBackend(target, segments) {
 
   const sentences = segments.map(s => s.content);
 
-  chrome.runtime.sendMessage(
+  sendToBackground(
     {
       action: "improve-batch",
       sentences: sentences,
@@ -2575,7 +2637,7 @@ function dispatchBlock(block) {
     requestId: debugRequestId,
   });
 
-  chrome.runtime.sendMessage(
+  sendToBackground(
     {
       action: "improve-block",
       text: block.originalText,
@@ -2739,7 +2801,7 @@ function showCurrentReadyBlock() {
 
   contentEl.querySelector(".gramma2-diff-toggle").addEventListener("click", () => {
     _diffView = !_diffView;
-    chrome.storage.local.set({ diffView: _diffView });
+    storageSet({ diffView: _diffView });
     showCurrentReadyBlock();
   });
   contentEl.querySelector(".gramma2-apply").addEventListener("click", () => applyCurrentBlock());
