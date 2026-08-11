@@ -1,0 +1,23 @@
+{
+  "He go to the store yesterday and buyed milk.": "He went to the store yesterday and bought milk.",
+  "The release notes was written last week.": "The release notes were written last week.",
+  "We has not decided yet if the migration guide should ship with it.": "We have not decided yet whether the migration guide should be included.",
+  "Either way the team need to review it before friday.": "Either way, the team needs to review it before Friday.",
+  "The release notes was written last week. We has not decided yet if the migration guide should ship with it. Either way the team need to review it before friday.": "The release notes were written last week. We have not yet decided if the migration guide should be included with them. Regardless, the team needs to review them by Friday.",
+  "Their going to the park tommorow.": "They're going to the park tomorrow.",
+  "Me and him wants to played football.": "He and I want to play football.",
+  "The weathers is very good today so we doesnt need umbrella.": "The weather is very good today, so we don't need an umbrella.",
+  "She have been working on this project since three years.": "She has been working on this project for three years.",
+  "Their going to the park tommorow. Me and him wants to played football. The weathers is very good today so we doesnt need umbrella. She have been working on this project since three years.": "* *Corrected Text:*\\n\\nThey're going to the park tomorrow. My friend and I want to play football. The weather's very nice today, so we don't need an umbrella. She has been working on this project for three years.",
+  "The project manager dont have enough experience to leads the team.": "The project manager doesn't have enough experience to lead the team.",
+  "The API endpoint are returning wrong status codes for error responses.": "The API endpoints are returning wrong status codes for error responses.",
+  "The project manager dont have enough experience to leads the team. The API endpoint are returning wrong status codes for error responses.": "The project manager doesn't have enough experience to lead the team. The API endpoint is returning wrong status codes for error responses.",
+  "Release checklist The migration script have not been tested yet Nobody dont know who owns the rollback plan We was told the window closes on friday.": "The migration script has not been tested yet. No one knows who owns the rollback plan; we were told the window closes on Friday.",
+  "The migration script have not been tested yet": "The migration script has not been tested yet.",
+  "Nobody dont know who owns the rollback plan": "Nobody knows who owns the rollback plan",
+  "Release checklist": "* Release checklist",
+  "The migration script have not been tested yet.": "The migration script has not been tested yet.",
+  "Nobody dont know who owns the rollback plan.": "No one knows who owns the rollback plan.",
+  "Two things is still open before we can release.": "Two things remain open before we can release.",
+  "We was told the window closes on friday.": "We were told the window closes on Friday."
+}

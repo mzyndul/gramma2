@@ -4,39 +4,58 @@
   <img src="assets/gramma2-readme.png" alt="Gramma2 icon" width="140" />
 </p>
 
-Local-first browser writing assistant built as a Chrome extension plus FastAPI server. Focus any text field, click the floating Gramma2 icon, choose a backend, review the suggestion, and apply it only if you want it.
+Local-first browser writing assistant built as a Chrome extension plus FastAPI server. Focus any text field, click the floating Gramma2 icon, pick a model, review the suggestion, and apply it only if you want it.
 
 ## Demo
 
+Every screenshot below is generated from [`demo/index.html`](demo/index.html) by
+[`tools/make_screenshots.py`](tools/make_screenshots.py). The suggestions are
+verbatim output from a local `granite4:tiny-h`.
+
+### Pick which models you want
+
+Tick any model your Ollama has pulled. Each ticked model becomes its own tab.
+
+![Extension popup listing Ollama models with checkboxes](assets/popup-models.png)
+
+### Choose a model per request
+
+The toolbar shows one tab per ticked model, followed by Codex. Nothing is sent
+until you pick one.
+
+![Suggestion toolbar with granite4, qwen3.5 and Codex tabs](assets/model-tabs.png)
+
 ### Simple replace
 
-Single-field workflow: focus a text input, open the toolbar, request a fix, and apply the suggestion.
+Focus a field, pick a model, review the suggestion, and apply it.
 
-![Simple replace](assets/suggestion-popup.gif)
+![A short input with its corrected suggestion](assets/simple-replace.png)
 
-### Replace a sentence
+### Replace a selection
 
-Selection mode lets you target only part of a larger text instead of rewriting the whole field.
+Select part of a larger text and only that part is sent and replaced.
 
-![Replace a sentence](assets/replace-sentence.gif)
+![One selected sentence and its correction](assets/selection-replace.png)
 
-### Replace sentence by sentence
+### Review sentence by sentence
 
-Longer text can also be reviewed incrementally so you can approve changes one block at a time.
+Longer text is split into sentence-aligned blocks you accept or skip one at a time.
 
-![Replace sentence by sentence](assets/sentence-by-sentence.gif)
+![Block-by-block review with ignore, apply and apply-all buttons](assets/progressive-review.png)
 
-### Replace rich text safely
+### Handle rich text safely
 
-Rich-text editors use a conservative flow so formatting is not silently destroyed.
+Rich-text fields are detected and use a conservative flow instead of flattening
+your formatting.
 
-![Replace rich text safely](assets/replace-rich-text.gif)
+![Rich text detected, offering apply options](assets/rich-text.png)
 
-### Bulk replace longer text
+### Keep lists and paragraphs intact
 
-Longer text can be reviewed block by block, then applied progressively or in one pass.
+After applying every block, the bold heading, the bullet list and the closing
+paragraph are all still there.
 
-![Bulk replace longer text](assets/bulk-replace.gif)
+![Corrected text with its heading, list and paragraph preserved](assets/bulk-apply.png)
 
 ## Experiment Status
 
@@ -53,7 +72,7 @@ Gramma2 is an open-source Grammarly-style experiment with explicit review UX: yo
 ## Features
 
 - Floating Gramma2 icon on any focused text input, textarea, or contenteditable
-- Local (Ollama) or Codex CLI backend — your choice per request
+- One tab per Ollama model you select, plus an optional Codex CLI backend — your choice per request
 - Single-suggestion review: see the correction, click to apply
 - Progressive long-text review: long text split into blocks, reviewed one at a time
 - Selection mode: select a portion of text to review just that part
@@ -68,7 +87,7 @@ Gramma2 is an open-source Grammarly-style experiment with explicit review UX: yo
 - Standard `<input>` and `<textarea>` fields
 - Basic `contenteditable` elements
 - Long-text progressive review
-- Local (Ollama) backend
+- Local Ollama models, selectable per request
 - Fake backend for tests and demos
 - Linux-based local development
 
@@ -88,7 +107,7 @@ Gramma2 is an open-source Grammarly-style experiment with explicit review UX: yo
 ## How It Works
 
 1. **Chrome extension** injects a floating Gramma2 icon next to any focused text input, textarea, or contenteditable element
-2. Clicking the icon shows a toolbar with backend options: **Local** (Ollama) or **Codex** (via the `codex` CLI)
+2. Clicking the icon shows a toolbar with one tab per Ollama model you ticked in the popup, plus **Codex** (via the `codex` CLI)
 3. The extension sends the text to a local Python server (`localhost:8555`) via the background service worker
 4. The server calls the chosen LLM backend and returns a corrected suggestion
 5. Click the suggestion to replace the original text
@@ -119,7 +138,7 @@ playwright install-deps chromium  # system libraries for Chromium
 ### Pull an Ollama model
 
 ```bash
-ollama pull qwen2.5:3b
+ollama pull granite4:tiny-h
 ```
 
 ### Start the server
@@ -146,17 +165,25 @@ This is an unpacked developer extension. It is not yet available on the Chrome W
 
 1. Focus any text input on any web page
 2. Click the floating Gramma2 icon
-3. Pick **Local** or **Codex** from the toolbar
+3. Pick a model tab from the toolbar
 4. Click the suggestion to replace your text
 
-After first use, a regenerate button appears in the toolbar to re-run with the last used backend.
+After first use, a regenerate button appears in the toolbar to re-run with the last used model.
+
+## Current UX Behavior
+
+- Plain `<input>` and `<textarea>` fields use the straightforward suggestion-and-apply flow.
+- Long text automatically switches into progressive review so changes can be approved block by block.
+- Whole-field rich-text edits use a conservative fallback flow instead of silently flattening formatting.
+- Single-block rich selections try block-local replacement to keep surrounding structure intact.
+- Multi-block rich selections prefer safe fallback behavior over destructive auto-apply.
 
 ## Configuration
 
 | Variable | Default | Description |
 |---|---|---|
-| `GRAMMA2_OLLAMA_MODEL` | `qwen2.5:3b` | Ollama model name |
-| `GRAMMA2_CODEX_MODEL` | `o4-mini` | Codex CLI model name |
+| `GRAMMA2_OLLAMA_MODEL` | `granite4:tiny-h` | Fallback Ollama model, used when a request does not name one |
+| `GRAMMA2_CODEX_MODEL` | `gpt-5.6-sol` | Codex CLI model name |
 | `GRAMMA2_OLLAMA_URL` | `http://localhost:11434` | Ollama API URL |
 
 ## Backends
@@ -167,37 +194,76 @@ After first use, a regenerate button appears in the toolbar to re-run with the l
 | **Codex** (CLI) | ~5-8s | Excellent | `codex` CLI installed + authenticated |
 | **Fake** | Instant | N/A (`Fixed: ...` test stub) | Nothing (used in tests) |
 
-Codex requests are executed through the local `codex` CLI, not through direct API calls from Gramma2 itself. If Codex CLI is not installed, the server starts normally with a notice. Requests to the codex backend will return an error; use the local backend instead.
+Codex requests are executed through the local `codex` CLI, not through direct API calls from Gramma2 itself. If Codex CLI is not installed, the server starts normally with a notice. Requests to the codex backend will return an error; pick an Ollama model instead.
+
+## Choosing which models appear
+
+The suggestion toolbar shows one tab per Ollama model you tick in the extension
+popup, followed by Codex. Nothing is ticked by default, so Codex is the only tab
+until you choose otherwise.
+
+The popup reads the list from the server's `GET /models`, which proxies Ollama's
+`/api/tags`. It caches the last successful list, so the checkboxes survive a
+server restart; the refresh button forces a refetch. A model you selected and
+later removed with `ollama rm` is shown struck through rather than dropped.
+
+Tab labels are kept as short as stays unambiguous, with the full name as a
+tooltip. The server tries the short form (registry path, tag and everything
+after the first `-` removed), then the tag-stripped form, then the full name,
+growing a label only where it would otherwise collide:
+
+| Model | Label |
+|---|---|
+| `SpeakLeash/bielik-11b-v3.0-instruct:Q6_K` | `bielik` |
+| `hf.co/mitkox/FastContext-1.0-4B-RL-Q4_K_M-GGUF:latest` | `FastContext` |
+| `granite3.1-dense:2b` | `granite3.1` |
+| `qwen3.5-cc:latest`, `qwen3.5:9b` | `qwen3.5-cc`, `qwen3.5` |
+| `gemma:7b`, `gemma:latest` | `gemma:7b`, `gemma:latest` |
+
+Ollama's own `family` metadata is deliberately not used: it names the base
+architecture, so Bielik would show as `llama` and FastContext as `qwen3`.
+
+With more tabs than fit, the toolbar scrolls sideways and the regenerate button
+stays pinned to the right.
+
+Local requests send `think=false`. Reasoning models otherwise put everything in
+`thinking` and leave `response` empty under `format=json`; if one still returns
+nothing, the error names the model so you know which tab to untick.
+
+## Development Workflow
+
+- Run the server locally with `python3 -m server.main` or under supervisor.
+- Load the extension unpacked from `extension/` in `chrome://extensions`.
+- After changing extension files, reload the unpacked extension and refresh the target page.
+- Prefer the repository test wrapper, `./run_tests.sh`, for local test runs.
 
 ## Running Tests
 
 ```bash
-source .venv/bin/activate
+# Full suite
+./run_tests.sh
 
-# Server unit tests
-python3 -m pytest tests/test_server.py -v
-
-# End-to-end tests (opens a browser window)
-python3 -m pytest tests/test_e2e.py -v
-
-# All tests
-python3 -m pytest tests/ -v
+# Focused run with normal pytest filters/selectors passed through
+./run_tests.sh -k "slack_like or rich_"
 ```
 
-The real server must not be running on port 8555 when running tests (the test suite starts its own mock server).
+`run_tests.sh` activates the virtualenv, kills anything already bound to port `8555`, and then runs the test suite with any extra pytest arguments forwarded through.
 
 For CI or headless environments:
 
 ```bash
 sudo apt-get install -y xvfb
-xvfb-run python3 -m pytest tests/test_e2e.py -v
+xvfb-run ./run_tests.sh -k "test_e2e"
 ```
 
 ### Troubleshooting
 
-- **Port 8555 conflict**: Stop any running gramma2 server before running tests
+- **Server error 500**: Check `logs/gramma2_err.log` first. Prompt-formatting issues, backend failures, and missing CLI dependencies will show up there.
+- **Ollama unavailable**: Verify `ollama serve` is running and the configured model is pulled.
+- **Codex backend errors**: Confirm `codex --version` works in the same shell environment the server uses.
 - **Browser window required**: E2e tests need headed Chromium — extensions don't work in headless mode
 - **Missing Chromium libraries**: Run `playwright install-deps chromium`
+- **Extension changes not visible**: Reload the unpacked extension in `chrome://extensions` and refresh the page before retesting
 
 ## Running with supervisor (optional)
 
@@ -238,12 +304,16 @@ gramma2/
 │   ├── manifest.json
 │   ├── content.js    # Icon, toolbar, popup, review UX
 │   ├── background.js # Service worker (proxies requests to server)
+│   ├── popup.html    # Extension popup: toggles, server address, model list
+│   ├── popup.js
 │   └── styles.css
 ├── tests/            # Server unit tests + Playwright e2e tests
 │   ├── test_server.py
 │   ├── test_e2e.py
 │   ├── conftest.py
 │   └── test_page.html
+├── demo/             # Styled demo page used for the README screenshots
+├── tools/            # make_screenshots.py + its recorded corrections
 └── requirements.txt
 ```
 
@@ -279,13 +349,6 @@ Other environments may work but are not tested.
 - Long-text latency depends on model speed and text length
 - Rich-text editing is intentionally conservative to avoid destructive edits
 - Local setup may require extra system libraries for Chromium/Playwright
-
-## Roadmap
-
-- CI workflow (GitHub Actions)
-- Chrome Web Store packaging guide
-- Architecture diagram
-- More backend options
 
 ## Contributing
 

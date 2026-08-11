@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gramma2 Demo</title>
+<style>
+  :root {
+    --bg: #f5f6f8;
+    --card: #ffffff;
+    --ink: #1f2328;
+    --muted: #656d76;
+    --line: #d8dee4;
+    --accent: #4CAF50;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 48px 24px 96px;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 15px;
+    line-height: 1.5;
+  }
+  .page { max-width: 720px; margin: 0 auto; }
+  header { margin-bottom: 40px; }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 22px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+  .brand .mark {
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+    background: var(--accent);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-size: 15px;
+    font-weight: 700;
+  }
+  header p {
+    margin: 12px 0 0;
+    color: var(--muted);
+    max-width: 60ch;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 20px 22px 24px;
+    margin-bottom: 28px;
+  }
+  .card h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 650;
+  }
+  .card p.hint {
+    margin: 6px 0 16px;
+    color: var(--muted);
+    font-size: 13.5px;
+  }
+  .step {
+    display: inline-block;
+    min-width: 20px;
+    height: 20px;
+    line-height: 20px;
+    text-align: center;
+    border-radius: 5px;
+    background: #eaeef2;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 650;
+    margin-right: 8px;
+    padding: 0 5px;
+  }
+  input[type="text"], textarea, .editable {
+    width: 100%;
+    padding: 12px 14px;
+    font-family: inherit;
+    font-size: 15px;
+    line-height: 1.55;
+    color: var(--ink);
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+  }
+  input[type="text"]:focus, textarea:focus, .editable:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(76, 175, 80, 0.15);
+  }
+  textarea { resize: vertical; }
+  .editable p { margin: 0 0 10px; }
+  .editable p:last-child { margin-bottom: 0; }
+  .editable ul, .editable ol { margin: 0 0 10px; padding-left: 22px; }
+  .editable code {
+    background: #eff1f3;
+    border-radius: 4px;
+    padding: 1px 5px;
+    font-size: 13.5px;
+  }
+  /* Room below the last field so the suggestion popup is never clipped. */
+  .tail { height: 220px; }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header>
+    <div class="brand"><span class="mark">G2</span> Gramma2</div>
+    <p>
+      Focus any field below and click the floating icon. Pick a model tab, review the
+      suggestion, and apply it only if you want it. Nothing is replaced until you say so.
+    </p>
+  </header>
+
+  <section class="card">
+    <h2><span class="step">1</span>Short text</h2>
+    <p class="hint">A whole field at once — the usual case for inputs and one-liners.</p>
+    <input type="text" id="demo-input"
+           value="He go to the store yesterday and buyed milk.">
+  </section>
+
+  <section class="card">
+    <h2><span class="step">2</span>Just the part you select</h2>
+    <p class="hint">Select one sentence and only that sentence is sent and replaced.</p>
+    <div class="editable" id="demo-selection" contenteditable="true">The release notes was written last week. We has not decided yet if the migration guide should ship with it. Either way the team need to review it before friday.</div>
+  </section>
+
+  <section class="card">
+    <h2><span class="step">3</span>Long text, one block at a time</h2>
+    <p class="hint">Longer text is split into sentence-aligned blocks you accept or skip individually.</p>
+    <textarea id="demo-progressive" rows="5">Their going to the park tommorow. Me and him wants to played football. The weathers is very good today so we doesnt need umbrella. She have been working on this project since three years.</textarea>
+  </section>
+
+  <section class="card">
+    <h2><span class="step">4</span>Formatting stays put</h2>
+    <p class="hint">Bold, italics, links and code spans survive the replacement.</p>
+    <div class="editable" id="demo-rich" contenteditable="true">The <strong>project manager</strong> dont have enough <em>experience</em> to leads the team. The <code>API endpoint</code> are returning wrong status codes for error responses.</div>
+  </section>
+
+  <section class="card">
+    <h2><span class="step">5</span>Lists and paragraphs</h2>
+    <p class="hint">Rich editors keep their structure — paragraphs stay paragraphs, lists stay lists.</p>
+    <div class="editable" id="demo-structure" contenteditable="true"><p><strong>Two things is still open before we can release.</strong></p><ul><li>The migration script have not been tested yet.</li><li>Nobody dont know who owns the rollback plan.</li></ul><p>We was told the window closes on friday.</p></div>
+  </section>
+
+  <div class="tail"></div>
+</div>
+</body>
+</html>

@@ -7,7 +7,16 @@
   display: none;
   align-items: center;
   justify-content: center;
-  transition: transform 0.15s ease, filter 0.15s ease;
+  transition: transform 0.15s ease, filter 0.15s ease, opacity 0.15s ease;
+}
+
+/* Applied while the icon overlaps selected text — see positionIcon() */
+.gramma2-icon-faded {
+  opacity: 0.2;
+}
+
+.gramma2-icon-faded:hover {
+  opacity: 1;
 }
 
 .gramma2-icon-image {
@@ -47,6 +56,24 @@
   border-bottom: 1px solid #eee;
   background: #fafafa;
   border-radius: 8px 8px 0 0;
+  cursor: grab;
+  /* Many model tabs must scroll sideways rather than wrap onto a second row. */
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.gramma2-toolbar::-webkit-scrollbar {
+  height: 4px;
+}
+
+.gramma2-toolbar::-webkit-scrollbar-thumb {
+  background: #ccc;
+  border-radius: 2px;
+}
+
+.gramma2-toolbar:active {
+  cursor: grabbing;
 }
 
 .gramma2-tab {
@@ -58,6 +85,12 @@
   transition: background 0.15s ease, color 0.15s ease;
   border-bottom: 2px solid transparent;
   user-select: none;
+  /* Never wrap or shrink: a long label scrolls the toolbar instead. */
+  white-space: nowrap;
+  flex: 0 0 auto;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .gramma2-tab:hover {
@@ -75,6 +108,11 @@
   margin-left: auto;
   font-size: 15px;
   padding: 8px 12px;
+  /* Stay reachable at the right edge once the tabs start scrolling. */
+  position: sticky;
+  right: 0;
+  background: #fafafa;
+  box-shadow: -6px 0 6px -4px rgba(0, 0, 0, 0.12);
 }
 
 .gramma2-hidden {

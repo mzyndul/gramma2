@@ -5,8 +5,10 @@ let toolbarEl = null;
 let contentEl = null;
 let pendingRequestId = 0;
 let popupTarget = null;
-let lastBackend = null;
-let activeBackend = null;
+// Targets are {backend, model}: model names the Ollama model for backend
+// "local" and is null for "codex".
+let lastTarget = null;
+let activeTarget = null;
 
 // Batch/review state (Step 6)
 let reviewItems = [];
@@ -23,9 +25,17 @@ let textBaseOffset = 0; // offset within full field where segmented text starts 
 let reviewBlocks = [];
 let currentBlockIndex = 0;
 let longTextSessionId = 0;
-let progressiveBackend = null;
+let progressiveTarget = null;
 let aggressiveApplyAll = false;
 let isApplyingBlock = false;
+let richBlockMap = null; // block map for rich CE (from extractEditableBlocks)
+let richSelectionEntries = null; // per-block selection entries for rich CE selection mode
+let debugLogSessionId = null;
+let _debugEnabled = false;
+let _enabled = true;
+// Ollama models the user ticked in the popup, as [{name, label}]. Kept in sync
+// from storage so buildToolbar() can stay synchronous.
+let _modelTabs = [];
 
 const WHOLE_TEXT_MAX_CHARS = 300;
 const WHOLE_TEXT_MAX_SENTENCES = 3;
@@ -35,9 +45,163 @@ const BLOCK_TARGET_MAX_CHARS = 200;
 const BLOCK_MAX_SENTENCES = 1;
 const QUEUE_DEPTH = { local: 3, codex: 4 };
 
+function detectPageContext() {
+  const host = window.location.hostname;
+  if (host.endsWith(".atlassian.net")) return "jira";
+  return null;
+}
+
+const MODEL_STORAGE_DEFAULTS = { enabledModels: [], cachedModels: [] };
+
+// Load toggles from storage at startup
+chrome.storage.local.get(
+  { debugEnabled: false, enabled: true, ...MODEL_STORAGE_DEFAULTS },
+  (result) => {
+    _debugEnabled = result.debugEnabled;
+    _enabled = result.enabled;
+    setModelTabs(buildModelTabs(result.enabledModels, result.cachedModels));
+  }
+);
+
+// React immediately when a toggle changes in the popup
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local") return;
+  if (changes.debugEnabled) {
+    _debugEnabled = changes.debugEnabled.newValue;
+  }
+  if (changes.enabled) {
+    _enabled = changes.enabled.newValue;
+    // When disabled, remove any visible UI without waiting for a refocus.
+    if (!_enabled) {
+      hideIcon();
+      hidePopup();
+      currentElement = null;
+    }
+  }
+  if (changes.enabledModels || changes.cachedModels) {
+    chrome.storage.local.get(MODEL_STORAGE_DEFAULTS, (result) => {
+      setModelTabs(buildModelTabs(result.enabledModels, result.cachedModels));
+    });
+  }
+});
+
+function setModelTabs(tabs) {
+  _modelTabs = tabs;
+  // The initial storage read is async, so the popup can already be open with a
+  // toolbar built from an empty list. Rebuild it rather than leaving the user
+  // with Codex only until the next open.
+  if (popupEl && popupEl.style.display !== "none") {
+    buildToolbar();
+    updateToolbarActive();
+  }
+}
+
+function buildModelTabs(enabledModels, cachedModels) {
+  const labels = new Map(cachedModels.map((m) => [m.name, m.label]));
+  // A model can be enabled but absent from the cached list (server never
+  // reached, or removed from Ollama) — fall back to its full name as label.
+  return enabledModels.map((name) => ({ name, label: labels.get(name) || name }));
+}
+
 // ---------------------------------------------------------------------------
 // Utility functions
 // ---------------------------------------------------------------------------
+
+function isDebugLoggingEnabled() {
+  return _debugEnabled;
+}
+
+function createDebugSessionId() {
+  if (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  return `gramma2-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function ensureDebugSessionId() {
+  if (!debugLogSessionId) {
+    debugLogSessionId = createDebugSessionId();
+  }
+  return debugLogSessionId;
+}
+
+function createDebugRequestId() {
+  return createDebugSessionId();
+}
+
+function clipDebugText(text, maxLen = 400) {
+  if (typeof text !== "string") return text;
+  if (text.length <= maxLen) return text;
+  return `${text.slice(0, maxLen)}...[+${text.length - maxLen} chars]`;
+}
+
+function describeDebugNode(node) {
+  if (!node) return null;
+  if (node.nodeType === Node.TEXT_NODE) {
+    return {
+      type: "text",
+      parentTag: node.parentElement?.tagName?.toLowerCase() || null,
+      text: clipDebugText(node.textContent || "", 120),
+    };
+  }
+  if (node.nodeType === Node.ELEMENT_NODE) {
+    return {
+      type: "element",
+      tag: node.tagName.toLowerCase(),
+      text: clipDebugText(node.textContent || "", 120),
+    };
+  }
+  return { type: `node-${node.nodeType}` };
+}
+
+function getDebugEditorSnapshot(el) {
+  if (!el) return null;
+  const snapshot = {
+    surfaceKind: getEditableSurfaceKind(el),
+    text: getTextFromElement(el),
+  };
+  if (el.isContentEditable) {
+    snapshot.html = el.innerHTML;
+  }
+  return snapshot;
+}
+
+function getDebugBlockSnapshot(block) {
+  if (!block || !block.element) return null;
+  const tag = block.element.tagName.toLowerCase();
+  const snapshot = {
+    blockIndex: block.blockIndex,
+    tag,
+    text: block.text,
+    html: block.element.innerHTML,
+  };
+  if (tag === "li") {
+    const parent = block.element.parentElement;
+    if (parent) {
+      snapshot.siblings = Array.from(parent.children)
+        .filter((child) => child.tagName?.toLowerCase() === "li")
+        .map((child, index) => ({
+          index,
+          text: child.textContent,
+          html: child.innerHTML,
+        }));
+    }
+  }
+  return snapshot;
+}
+
+function debugLog(event, payload) {
+  if (!isDebugLoggingEnabled()) return;
+  chrome.runtime.sendMessage({
+    action: "debug-log",
+    session_id: ensureDebugSessionId(),
+    event,
+    payload,
+    timestamp: new Date().toISOString(),
+  }, () => {
+    // Debug logging must never break editing flows.
+  });
+}
 
 function isEditableTextElement(el) {
   if (!el) return false;
@@ -66,65 +230,600 @@ function isPlainTextSurface(el) {
   return kind === "input" || kind === "textarea" || kind === "plaintext-contenteditable";
 }
 
+function isRichContentEditable(el) {
+  return el && el.isContentEditable && !isPlainTextSurface(el);
+}
+
+// ---------------------------------------------------------------------------
+// Block-aware rich text helpers
+// ---------------------------------------------------------------------------
+
+const BLOCK_TAGS = new Set([
+  "p", "div", "li", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6",
+  "pre", "tr", "dt", "dd", "figcaption", "summary",
+]);
+
+const CONTAINER_TAGS = new Set([
+  "ul", "ol", "table", "tbody", "thead", "tfoot", "dl", "details",
+  "section", "article", "header", "footer", "nav", "aside",
+]);
+
+function extractEditableBlocks(el) {
+  const blocks = [];
+
+  function buildTextSpans(blockEl) {
+    const spans = [];
+    let offset = 0;
+    const walker = document.createTreeWalker(blockEl, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const len = node.textContent.length;
+      if (len > 0) {
+        spans.push({ node, start: offset, end: offset + len });
+        offset += len;
+      }
+    }
+    return spans;
+  }
+
+  function textFromSpans(spans) {
+    return spans.map(s => s.node.textContent).join("");
+  }
+
+  function walkChildren(parent) {
+    for (const child of parent.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE) continue;
+      if (child.nodeType !== Node.ELEMENT_NODE) continue;
+
+      const tag = child.tagName.toLowerCase();
+
+      if (CONTAINER_TAGS.has(tag)) {
+        walkChildren(child);
+        continue;
+      }
+
+      if (BLOCK_TAGS.has(tag)) {
+        const spans = buildTextSpans(child);
+        const text = textFromSpans(spans);
+        if (text.trim().length > 0) {
+          blocks.push({
+            element: child,
+            text,
+            textSpans: spans,
+            blockIndex: blocks.length,
+          });
+        }
+        continue;
+      }
+
+      // Inline element — skip, its text belongs to the parent block
+    }
+  }
+
+  walkChildren(el);
+
+  // Fallback: if no block children found, treat the root as one block
+  if (blocks.length === 0) {
+    const spans = buildTextSpans(el);
+    const text = textFromSpans(spans);
+    if (text.trim().length > 0) {
+      blocks.push({
+        element: el,
+        text,
+        textSpans: spans,
+        blockIndex: 0,
+      });
+    }
+  }
+
+  return blocks;
+}
+
+function createRangeFromBlockSpans(block, startOffset, endOffset) {
+  const range = document.createRange();
+  let startNode = null, startOff = 0, endNode = null, endOff = 0;
+
+  for (const span of block.textSpans) {
+    if (!startNode && span.end > startOffset) {
+      startNode = span.node;
+      startOff = startOffset - span.start;
+    }
+    if (!endNode && span.end >= endOffset) {
+      endNode = span.node;
+      endOff = endOffset - span.start;
+      break;
+    }
+  }
+
+  if (!startNode && block.textSpans.length > 0 && startOffset === block.text.length) {
+    const last = block.textSpans[block.textSpans.length - 1];
+    startNode = last.node;
+    startOff = last.node.textContent.length;
+  }
+  if (!endNode && block.textSpans.length > 0 && endOffset === block.text.length) {
+    const last = block.textSpans[block.textSpans.length - 1];
+    endNode = last.node;
+    endOff = last.node.textContent.length;
+  }
+
+  if (!startNode || !endNode) return null;
+  range.setStart(startNode, startOff);
+  range.setEnd(endNode, endOff);
+  return range;
+}
+
+function normalizeReplacement(original, replacement) {
+  const incoming = replacement;
+
+  // Single-block replacements must not introduce trailing hard line breaks.
+  // In list items and paragraphs, execCommand('insertText') may interpret them
+  // like Enter and split the block.
+  if (!/[\r\n]$/.test(original)) {
+    replacement = replacement.replace(/[\r\n]+$/, "");
+  }
+
+  // Restore leading whitespace that the LLM may have stripped
+  const origLeading = original.match(/^(\s*)/)[1];
+  const replLeading = replacement.match(/^(\s*)/)[1];
+  if (origLeading && !replLeading) {
+    replacement = origLeading + replacement;
+  } else if (origLeading.length > replLeading.length) {
+    replacement = origLeading + replacement.trimStart();
+  }
+
+  // Restore bullet markers (*, -, •) from the original
+  const bulletMatch = original.match(/^(\s*[*\-•]\s*)/);
+  const replBulletMatch = replacement.match(/^(\s*[*\-•]\s*)/);
+  if (bulletMatch && !replBulletMatch) {
+    replacement = bulletMatch[1] + replacement.trimStart();
+  }
+
+  // Restore numbered list prefixes from the original
+  const numMatch = original.match(/^(\s*\d+\.\s+)/);
+  const replNumMatch = replacement.match(/^(\s*\d+\.\s+)/);
+  if (numMatch && !replNumMatch) {
+    replacement = numMatch[1] + replacement.trimStart();
+  }
+
+  if (replacement !== incoming) {
+    debugLog("replacement_normalized", {
+      original,
+      incoming,
+      normalized: replacement,
+    });
+  }
+
+  return replacement;
+}
+
+function computeMinimalEdit(original, replacement) {
+  // Find common prefix
+  let prefixLen = 0;
+  const minLen = Math.min(original.length, replacement.length);
+  while (prefixLen < minLen && original[prefixLen] === replacement[prefixLen]) {
+    prefixLen++;
+  }
+  // Find common suffix (not overlapping with prefix)
+  let suffixLen = 0;
+  while (suffixLen < original.length - prefixLen &&
+         suffixLen < replacement.length - prefixLen &&
+         original[original.length - 1 - suffixLen] === replacement[replacement.length - 1 - suffixLen]) {
+    suffixLen++;
+  }
+  return {
+    start: prefixLen,
+    end: original.length - suffixLen,
+    text: replacement.slice(prefixLen, replacement.length - suffixLen),
+  };
+}
+
+function buildInlineFormattingMap(block) {
+  const spans = [];
+  function walk(node, offset) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return offset + node.textContent.length;
+    }
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      const tag = node.tagName.toLowerCase();
+      const isInline = INLINE_FORMAT_TAGS.has(tag);
+      const startOffset = offset;
+      let current = offset;
+      for (const child of node.childNodes) {
+        current = walk(child, current);
+      }
+      if (isInline) {
+        spans.push({ tag, element: node, startOffset, endOffset: current });
+      }
+      return current;
+    }
+    return offset;
+  }
+  let o = 0;
+  for (const child of block.element.childNodes) {
+    o = walk(child, o);
+  }
+  return spans;
+}
+
+function splitEditAtFormattingBoundaries(editStart, editEnd, editText, originalText, formattingSpans) {
+  // Find formatting spans fully within the edit range whose text is unchanged
+  // in the replacement. These are "islands" to preserve — we replace around them.
+  function findClosestOccurrence(haystack, needle, expectedStart, minStart) {
+    let bestIdx = -1;
+    let bestDistance = Number.POSITIVE_INFINITY;
+    let searchStart = Math.max(0, minStart);
+
+    while (searchStart <= haystack.length - needle.length) {
+      const idx = haystack.indexOf(needle, searchStart);
+      if (idx < 0) break;
+
+      const distance = Math.abs(idx - expectedStart);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        bestIdx = idx;
+      }
+      searchStart = idx + 1;
+    }
+
+    return bestIdx;
+  }
+
+  // Find preservable spans: formatting spans whose text appears unchanged in the replacement
+  const islands = [];
+  const sortedSpans = formattingSpans
+    .filter((span) => span.startOffset >= editStart && span.endOffset <= editEnd)
+    .sort((a, b) =>
+      a.startOffset - b.startOffset ||
+      (b.endOffset - b.startOffset) - (a.endOffset - a.startOffset)
+    );
+
+  let minReplStart = 0;
+  let lastOrigEnd = editStart;
+
+  for (const span of sortedSpans) {
+    if (span.startOffset < lastOrigEnd) continue;
+    const spanText = originalText.slice(span.startOffset, span.endOffset);
+    if (!spanText) continue;
+
+    // Match repeated text by the closest positional occurrence that does not
+    // overlap an already preserved replacement island.
+    const localStart = span.startOffset - editStart;
+    const replIdx = findClosestOccurrence(editText, spanText, localStart, minReplStart);
+    if (replIdx >= 0) {
+      islands.push({
+        origStart: span.startOffset,
+        origEnd: span.endOffset,
+        replStart: replIdx,
+        replEnd: replIdx + spanText.length,
+        text: spanText,
+      });
+      minReplStart = replIdx + spanText.length;
+      lastOrigEnd = span.endOffset;
+    }
+  }
+
+  if (islands.length === 0) return null;
+
+  // Build sub-edits: replace text BETWEEN preserved islands
+  const subEdits = [];
+  let origCursor = editStart;
+  let replCursor = 0;
+
+  for (const island of islands) {
+    // Text before this island needs replacement
+    if (origCursor < island.origStart || replCursor < island.replStart) {
+      const origSlice = originalText.slice(origCursor, island.origStart);
+      const replSlice = editText.slice(replCursor, island.replStart);
+      if (origSlice !== replSlice) {
+        subEdits.push({
+          start: origCursor,
+          end: island.origStart,
+          text: replSlice,
+        });
+      }
+    }
+    // Skip the island (don't touch it)
+    origCursor = island.origEnd;
+    replCursor = island.replEnd;
+  }
+
+  // Text after the last island
+  if (origCursor < editEnd || replCursor < editText.length) {
+    const origSlice = originalText.slice(origCursor, editEnd);
+    const replSlice = editText.slice(replCursor);
+    if (origSlice !== replSlice) {
+      subEdits.push({
+        start: origCursor,
+        end: editEnd,
+        text: replSlice,
+      });
+    }
+  }
+
+  return subEdits.length > 0 ? subEdits : null;
+}
+
+function replaceRangeInBlock(block, startOffset, endOffset, text) {
+  const rootEditable = block.element.closest("[contenteditable=true]") || block.element;
+  rootEditable.focus();
+
+  // Normalize replacement to preserve structural characters
+  const original = block.text.slice(startOffset, endOffset);
+  text = normalizeReplacement(original, text);
+
+  // Compute minimal edit to avoid replacing unchanged text
+  const edit = computeMinimalEdit(original, text);
+
+  // If no change, skip
+  if (edit.start === edit.end && edit.text === "") return true;
+
+  const actualStart = startOffset + edit.start;
+  const actualEnd = startOffset + edit.end;
+
+  // Try formatting-aware splitting to preserve inline tags
+  const fmtSpans = buildInlineFormattingMap(block);
+  const subEdits = splitEditAtFormattingBoundaries(
+    actualStart, actualEnd, edit.text, block.text, fmtSpans
+  );
+
+  debugLog("block_replace_attempt", {
+    mode: activeRequestMode,
+    blockIndex: block.blockIndex,
+    blockTag: block.element.tagName.toLowerCase(),
+    requestedStart: startOffset,
+    requestedEnd: endOffset,
+    actualStart,
+    actualEnd,
+    replacement: text,
+    subEditCount: subEdits ? subEdits.length : 0,
+    blockBefore: getDebugBlockSnapshot(block),
+  });
+
+  if (subEdits && subEdits.length > 0) {
+    // Apply sub-edits in reverse order to avoid offset drift
+    const reversed = [...subEdits].sort((a, b) => b.start - a.start);
+    let allOk = true;
+    for (const sub of reversed) {
+      rootEditable.focus();
+      const range = createRangeFromBlockSpans(block, sub.start, sub.end);
+      if (!range) { allOk = false; break; }
+      const sameTextNode =
+        range.startContainer === range.endContainer &&
+        range.startContainer.nodeType === Node.TEXT_NODE;
+
+      if (sameTextNode) {
+        const node = range.startContainer;
+        const originalText = node.textContent;
+        node.textContent =
+          originalText.slice(0, range.startOffset) +
+          sub.text +
+          originalText.slice(range.endOffset);
+        rootEditable.dispatchEvent(new Event("input", { bubbles: true }));
+      } else {
+        const sel = document.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        const ok = document.execCommand('insertText', false, sub.text);
+        if (!ok) { allOk = false; break; }
+      }
+      // Refresh spans after each sub-edit for correct offsets on next iteration
+      refreshBlockSpans(block);
+    }
+    if (allOk) {
+      debugLog("block_replace_result", {
+        mode: activeRequestMode,
+        blockIndex: block.blockIndex,
+        blockTag: block.element.tagName.toLowerCase(),
+        success: true,
+        path: "sub-edits",
+        blockAfter: getDebugBlockSnapshot(block),
+      });
+      return true;
+    }
+    // If sub-edit approach failed, fall through to single-edit
+    refreshBlockSpans(block);
+  }
+
+  // Single-edit fallback
+  const range = createRangeFromBlockSpans(block, actualStart, actualEnd);
+  if (!range) {
+    debugLog("block_replace_result", {
+      mode: activeRequestMode,
+      blockIndex: block.blockIndex,
+      blockTag: block.element.tagName.toLowerCase(),
+      success: false,
+      path: "single-edit",
+      error: "range_creation_failed",
+      blockAfter: getDebugBlockSnapshot(block),
+    });
+    return false;
+  }
+  const sel = document.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  const ok = document.execCommand('insertText', false, edit.text);
+  debugLog("block_replace_result", {
+    mode: activeRequestMode,
+    blockIndex: block.blockIndex,
+    blockTag: block.element.tagName.toLowerCase(),
+    success: ok,
+    path: "single-edit",
+    blockAfter: getDebugBlockSnapshot(block),
+  });
+  return ok;
+}
+
+function refreshBlockSpans(block) {
+  const spans = [];
+  let offset = 0;
+  const walker = document.createTreeWalker(block.element, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    const len = node.textContent.length;
+    if (len > 0) {
+      spans.push({ node, start: offset, end: offset + len });
+      offset += len;
+    }
+  }
+  block.textSpans = spans;
+  block.text = spans.map(s => s.node.textContent).join("");
+}
+
+function domPointToBlockOffset(block, container, offset) {
+  // Map a DOM boundary point (container, offset) to a local character offset
+  // within the block's textSpans model.
+  let charOffset = 0;
+  for (const span of block.textSpans) {
+    if (span.node === container) {
+      return charOffset + Math.min(offset, span.node.textContent.length);
+    }
+    // If container is an element and offset points past this text node
+    if (container.nodeType === Node.ELEMENT_NODE && container.contains(span.node)) {
+      // Check if this text node comes before or after the offset child
+      const children = Array.from(container.childNodes);
+      const childAtOffset = children[offset];
+      if (childAtOffset && span.node === childAtOffset) {
+        return charOffset;
+      }
+      // If the text node is before the offset child, it's included
+      let idx = 0;
+      for (const child of children) {
+        if (idx >= offset) break;
+        if (child === span.node || child.contains(span.node)) {
+          charOffset += span.node.textContent.length;
+          break;
+        }
+        idx++;
+      }
+      continue;
+    }
+    charOffset += span.node.textContent.length;
+  }
+  // If we couldn't find the exact node, return the end of the block
+  return charOffset;
+}
+
+function getRichSelectionEntries(el, blockMap) {
+  const sel = document.getSelection();
+  if (!sel || sel.isCollapsed || !el.contains(sel.anchorNode)) return null;
+
+  const selRange = sel.getRangeAt(0);
+  const results = [];
+
+  for (const block of blockMap) {
+    if (!selRange.intersectsNode(block.element)) continue;
+
+    // Compute intersection of selection with this block
+    const blockRange = document.createRange();
+    blockRange.selectNodeContents(block.element);
+
+    // Clamp start: use whichever is later (selection start or block start)
+    let localStart = 0;
+    if (selRange.compareBoundaryPoints(Range.START_TO_START, blockRange) > 0) {
+      // Selection starts inside (or after) this block — map to local offset
+      localStart = domPointToBlockOffset(block, selRange.startContainer, selRange.startOffset);
+    }
+
+    // Clamp end: use whichever is earlier (selection end or block end)
+    let localEnd = block.text.length;
+    if (selRange.compareBoundaryPoints(Range.END_TO_END, blockRange) < 0) {
+      // Selection ends inside this block — map to local offset
+      localEnd = domPointToBlockOffset(block, selRange.endContainer, selRange.endOffset);
+    }
+
+    if (localEnd <= localStart) continue;
+    const text = block.text.slice(localStart, localEnd);
+    if (!text.trim()) continue;
+
+    results.push({
+      block,
+      text,
+      localStart,
+      localEnd,
+    });
+  }
+
+  if (results.length > 0) {
+    debugLog("rich_selection_entries", {
+      count: results.length,
+      entries: results.map((entry) => ({
+        blockIndex: entry.block.blockIndex,
+        blockTag: entry.block.element.tagName.toLowerCase(),
+        localStart: entry.localStart,
+        localEnd: entry.localEnd,
+        text: entry.text,
+      })),
+    });
+  }
+
+  return results.length > 0 ? results : null;
+}
+
+function snapshotDomStructure(el) {
+  const tagCounts = {};
+  const blockSequence = [];
+  const listStructure = [];
+  let emptyParagraphs = 0;
+
+  function walk(node) {
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const tag = node.tagName.toLowerCase();
+    tagCounts[tag] = (tagCounts[tag] || 0) + 1;
+
+    if (BLOCK_TAGS.has(tag)) {
+      blockSequence.push(tag);
+    }
+    if (tag === "p" && (!node.textContent || !node.textContent.trim())) {
+      emptyParagraphs++;
+    }
+    if (tag === "ul" || tag === "ol") {
+      const items = node.querySelectorAll(":scope > li");
+      listStructure.push({ type: tag, itemCount: items.length });
+    }
+    for (const child of node.children) {
+      walk(child);
+    }
+  }
+
+  walk(el);
+  return { tagCounts, blockSequence, listStructure, emptyParagraphs };
+}
+
+function verifyDomIntegrity(el, preSnapshot) {
+  const post = snapshotDomStructure(el);
+  const issues = [];
+
+  if (post.blockSequence.length < preSnapshot.blockSequence.length) {
+    issues.push(`Block elements reduced: ${preSnapshot.blockSequence.length} → ${post.blockSequence.length}`);
+  }
+  for (let i = 0; i < preSnapshot.listStructure.length; i++) {
+    const pre = preSnapshot.listStructure[i];
+    const postList = post.listStructure[i];
+    if (!postList) {
+      issues.push(`List ${i} (${pre.type}) destroyed`);
+    } else if (postList.itemCount < pre.itemCount) {
+      issues.push(`List ${i} (${pre.type}) lost items: ${pre.itemCount} → ${postList.itemCount}`);
+    }
+  }
+  if (post.emptyParagraphs < preSnapshot.emptyParagraphs) {
+    issues.push(`Empty paragraphs reduced: ${preSnapshot.emptyParagraphs} → ${post.emptyParagraphs}`);
+  }
+  for (const tag of ["strong", "em", "a", "code"]) {
+    const preCt = preSnapshot.tagCounts[tag] || 0;
+    const postCt = post.tagCounts[tag] || 0;
+    if (preCt > 0 && postCt === 0) {
+      issues.push(`All <${tag}> tags destroyed (was ${preCt})`);
+    }
+  }
+  if (issues.length > 0) {
+    console.warn("[gramma2] DOM integrity issues:", issues);
+  }
+  return { ok: issues.length === 0, issues };
+}
+
 const INLINE_FORMAT_TAGS = new Set([
   "strong", "b", "em", "i", "u", "s", "a", "code", "mark", "span", "sub", "sup",
 ]);
-
-function selectionCrossesFormattingBoundary(el) {
-  if (isPlainTextSurface(el)) return false;
-
-  const sel = document.getSelection();
-  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return false;
-
-  const range = sel.getRangeAt(0);
-  const startNode = range.startContainer;
-  const endNode = range.endContainer;
-
-  // Same text node — always safe
-  if (startNode === endNode) return false;
-
-  // Walk up from each text node to the editable root, collecting inline format ancestors
-  function getInlineAncestors(node, root) {
-    const ancestors = [];
-    let current = node.parentElement;
-    while (current && current !== root) {
-      if (INLINE_FORMAT_TAGS.has(current.tagName.toLowerCase())) {
-        ancestors.push(current);
-      }
-      current = current.parentElement;
-    }
-    return ancestors;
-  }
-
-  const startFormats = getInlineAncestors(startNode, el);
-  const endFormats = getInlineAncestors(endNode, el);
-
-  // If either side has formatting the other doesn't, boundary is crossed
-  if (startFormats.length !== endFormats.length) return true;
-  for (let i = 0; i < startFormats.length; i++) {
-    if (startFormats[i] !== endFormats[i]) return true;
-  }
-
-  // Also check if any inline format element is partially selected within the range
-  const walker = document.createTreeWalker(
-    range.commonAncestorContainer,
-    NodeFilter.SHOW_ELEMENT,
-    {
-      acceptNode: (node) =>
-        INLINE_FORMAT_TAGS.has(node.tagName.toLowerCase())
-          ? NodeFilter.FILTER_ACCEPT
-          : NodeFilter.FILTER_SKIP,
-    }
-  );
-  while (walker.nextNode()) {
-    const node = walker.currentNode;
-    if (range.intersectsNode(node) && !range.isPointInRange(node, 0)) {
-      return true; // partially selected formatting element
-    }
-  }
-
-  return false;
-}
 
 function getDeepActiveElement(root = document) {
   let active = root.activeElement;
@@ -153,6 +852,20 @@ function getSelectedTextFromElement(el) {
     preRange.selectNodeContents(el);
     preRange.setEnd(range.startContainer, range.startOffset);
     const start = preRange.toString().length;
+    debugLog("selection_captured", {
+      surfaceKind: getEditableSurfaceKind(el),
+      selectedText: text,
+      start,
+      end: start + text.length,
+      anchorNode: describeDebugNode(sel.anchorNode),
+      anchorOffset: sel.anchorOffset,
+      focusNode: describeDebugNode(sel.focusNode),
+      focusOffset: sel.focusOffset,
+      rangeStartNode: describeDebugNode(range.startContainer),
+      rangeStartOffset: range.startOffset,
+      rangeEndNode: describeDebugNode(range.endContainer),
+      rangeEndOffset: range.endOffset,
+    });
     return { text, start, end: start + text.length };
   }
 
@@ -168,10 +881,54 @@ function replaceSelectionInElement(el, replacement) {
   if (!selectionRange) return false;
 
   if (el.isContentEditable && !isPlainTextSurface(el)) {
-    // Rich contenteditable — always block auto-apply.
-    // execCommand("insertText") is unreliable: formatting leaks even
-    // when the selection doesn't cross boundaries (cursor inherits context).
-    console.warn("[gramma2] blocked: rich contenteditable, use fallback");
+    // Rich CE: use block-local replacement if we have rich selection entries
+    if (richSelectionEntries && richSelectionEntries.length === 1) {
+      const entry = richSelectionEntries[0];
+      refreshBlockSpans(entry.block);
+      debugLog("apply_attempt", {
+        mode: "rich-selection",
+        path: "block-local",
+        replacement,
+        localStart: entry.localStart,
+        localEnd: entry.localEnd,
+        blockBefore: getDebugBlockSnapshot(entry.block),
+        editorBefore: getDebugEditorSnapshot(popupTarget),
+      });
+      const ok = replaceRangeInBlock(entry.block, entry.localStart, entry.localEnd, replacement);
+      debugLog("apply_result", {
+        mode: "rich-selection",
+        path: "block-local",
+        success: ok,
+        localStart: entry.localStart,
+        localEnd: entry.localEnd,
+        blockAfter: getDebugBlockSnapshot(entry.block),
+        editorAfter: getDebugEditorSnapshot(popupTarget),
+      });
+      if (ok) return true;
+      console.warn("[gramma2] block-local selection apply failed, using fallback");
+      return false;
+    }
+
+    // Fallback: try execCommand with whole-root offsets (legacy path)
+    debugLog("apply_attempt", {
+      mode: "rich-selection",
+      path: "whole-root-fallback",
+      replacement,
+      selectionRange,
+      editorBefore: getDebugEditorSnapshot(popupTarget),
+    });
+    const ok = replaceRangeViaExecCommand(
+      el, selectionRange.start, selectionRange.end, replacement
+    );
+    debugLog("apply_result", {
+      mode: "rich-selection",
+      path: "whole-root-fallback",
+      success: ok,
+      selectionRange,
+      editorAfter: getDebugEditorSnapshot(popupTarget),
+    });
+    if (ok) return true;
+    console.warn("[gramma2] execCommand failed on rich CE, using fallback");
     return false;
   }
 
@@ -196,6 +953,18 @@ function replaceSelectionInElement(el, replacement) {
     replacement +
     fullText.slice(selectionRange.end);
   el.dispatchEvent(new Event("input", { bubbles: true }));
+  return true;
+}
+
+function replaceRangeViaExecCommand(el, startOffset, endOffset, text) {
+  el.focus();
+  const range = createRangeFromOffsets(el, startOffset, endOffset);
+  if (!range) return false;
+  const sel = document.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  const ok = document.execCommand('insertText', false, text);
+  if (!ok) return false;
   return true;
 }
 
@@ -226,7 +995,13 @@ function createRangeFromOffsets(el, startOffset, endOffset) {
 
 function setTextOnElement(el, text) {
   if (el.isContentEditable) {
-    el.innerText = text;
+    // Try to select-all and replace via execCommand (preserves undo stack)
+    el.focus();
+    document.execCommand('selectAll');
+    const ok = document.execCommand('insertText', false, text);
+    if (!ok) {
+      el.innerText = text;
+    }
   } else {
     el.value = text;
   }
@@ -258,18 +1033,30 @@ function getSelectionRect(el) {
 }
 
 function positionIcon(el) {
+  // Guard here rather than at each call site: focusout re-shows the icon when
+  // focus moves between editable elements, which bypasses the focusin check.
+  if (!_enabled) return;
   const selRect = getSelectionRect(el);
   const elRect = el.getBoundingClientRect();
+  const iconWidth = iconEl.offsetWidth || 32;
+  const iconHeight = iconEl.offsetHeight || 32;
 
   if (selRect) {
-    // Position near the end of the selection, but clamp within the element
-    const left = Math.min(selRect.right, elRect.right) - 32 + window.scrollX;
-    const top = selRect.bottom - 32 + window.scrollY;
-    iconEl.style.left = Math.max(left, elRect.left + window.scrollX) + "px";
+    // For text selections, keep the icon just to the right of the selected text
+    // so it does not cover the trailing characters.
+    const desiredLeft = Math.min(selRect.right, elRect.right) + window.scrollX;
+    const maxLeft = window.scrollX + document.documentElement.clientWidth - iconWidth - 8;
+    const left = Math.min(desiredLeft, maxLeft);
+    const top = selRect.bottom - iconHeight + window.scrollY;
+    iconEl.style.left = Math.max(left, window.scrollX + 8) + "px";
     iconEl.style.top = top + "px";
+    // Over a selection the icon sits on top of the text, so keep it faded
+    // until hovered.
+    iconEl.classList.add("gramma2-icon-faded");
   } else {
-    iconEl.style.left = (elRect.right - 32 + window.scrollX) + "px";
-    iconEl.style.top = (elRect.bottom - 32 + window.scrollY) + "px";
+    iconEl.style.left = (elRect.right - iconWidth + window.scrollX) + "px";
+    iconEl.style.top = (elRect.bottom - iconHeight + window.scrollY) + "px";
+    iconEl.classList.remove("gramma2-icon-faded");
   }
   iconEl.style.display = "flex";
 }
@@ -279,11 +1066,15 @@ function hideIcon() {
 }
 
 function hidePopup() {
+  debugLog("popup_closed", {
+    activeRequestMode,
+    surfaceKind: popupTarget ? getEditableSurfaceKind(popupTarget) : null,
+  });
   cleanupProgressiveSession();
   restoreUserSelectionState();
   popupEl.style.display = "none";
   popupTarget = null;
-  activeBackend = null;
+  activeTarget = null;
   reviewItems = [];
   currentReviewIndex = 0;
   mergedBatchSuggestion = null;
@@ -293,6 +1084,8 @@ function hidePopup() {
   aggressiveApplyAll = false;
   selectionRange = null;
   textBaseOffset = 0;
+  richSelectionEntries = null;
+  debugLogSessionId = null;
 }
 
 function positionPopup() {
@@ -323,17 +1116,50 @@ function positionPopup() {
   popupEl.style.top = top + "px";
 }
 
+function sameTarget(a, b) {
+  return Boolean(a) && Boolean(b) && a.backend === b.backend && a.model === b.model;
+}
+
+function tabTarget(tab) {
+  return { backend: tab.dataset.backend, model: tab.dataset.model || null };
+}
+
+function targetFields(target) {
+  // The model only travels with the local backend; codex carries its own.
+  const fields = { backend: target.backend };
+  if (target.backend === "local" && target.model) fields.model = target.model;
+  return fields;
+}
+
 function updateToolbarActive() {
   toolbarEl.querySelectorAll(".gramma2-tab:not(.gramma2-tab-regen)").forEach(tab => {
-    tab.classList.toggle("gramma2-tab-active", tab.dataset.backend === activeBackend);
+    tab.classList.toggle("gramma2-tab-active", sameTarget(tabTarget(tab), activeTarget));
   });
 }
 
+function toolbarTargets() {
+  // One tab per model the user ticked, then Codex. With nothing ticked this is
+  // Codex only, which is the default.
+  return [
+    ..._modelTabs.map(m => ({ backend: "local", model: m.name, label: m.label })),
+    { backend: "codex", model: null, label: "Codex" },
+  ];
+}
+
 function buildToolbar() {
+  const targets = toolbarTargets();
+  const regenTarget = lastTarget || targets[0];
+  const tabsHtml = targets.map(t => `
+    <div class="gramma2-tab" data-backend="${escapeHtml(t.backend)}"${
+      t.model ? ` data-model="${escapeHtml(t.model)}"` : ""
+    } title="${escapeHtml(t.model || t.label)}">${escapeHtml(t.label)}</div>
+  `).join("");
+
   toolbarEl.innerHTML = `
-    <div class="gramma2-tab" data-backend="local">Local</div>
-    <div class="gramma2-tab" data-backend="codex">Codex</div>
-    <div class="gramma2-tab gramma2-tab-regen${lastBackend ? "" : " gramma2-hidden"}" data-backend="${lastBackend || "local"}">&#x1F504;</div>
+    ${tabsHtml}
+    <div class="gramma2-tab gramma2-tab-regen${lastTarget ? "" : " gramma2-hidden"}" data-backend="${escapeHtml(regenTarget.backend)}"${
+      regenTarget.model ? ` data-model="${escapeHtml(regenTarget.model)}"` : ""
+    }>&#x1F504;</div>
   `;
 
   toolbarEl.querySelectorAll(".gramma2-tab").forEach(tab => {
@@ -342,11 +1168,11 @@ function buildToolbar() {
       e.stopPropagation();
     });
     tab.addEventListener("click", () => {
-      const backend = tab.dataset.backend;
-      lastBackend = backend;
-      activeBackend = backend;
+      const target = tabTarget(tab);
+      lastTarget = target;
+      activeTarget = target;
       updateToolbarActive();
-      handleBackendClick(backend);
+      handleBackendClick(target);
     });
   });
 }
@@ -356,7 +1182,14 @@ function showPopupWithToolbar() {
   const text = getTextFromElement(currentElement).trim();
   if (!text) return;
 
+  if (isDebugLoggingEnabled()) {
+    debugLogSessionId = createDebugSessionId();
+  }
   popupTarget = currentElement;
+  debugLog("popup_opened", {
+    surfaceKind: getEditableSurfaceKind(currentElement),
+    editor: getDebugEditorSnapshot(currentElement),
+  });
   buildToolbar();
   contentEl.innerHTML = '<div class="gramma2-hint">Pick a model above</div>';
   positionPopup();
@@ -597,7 +1430,13 @@ function highlightReviewItem(item) {
 // Routing: whole-text vs batch vs progressive
 // ---------------------------------------------------------------------------
 
-function handleBackendClick(backend) {
+function isSentenceBySentence(target) {
+  // Was configurable per backend in the popup; the toggles were removed and
+  // these are the defaults they shipped with.
+  return target.backend !== "codex";
+}
+
+function handleBackendClick(target) {
   if (!popupTarget) return;
 
   // Clean up any existing progressive session before starting new flow
@@ -605,40 +1444,157 @@ function handleBackendClick(backend) {
     cleanupProgressiveSession();
   }
 
-  // Check for text selection — if user selected text, only check that
+  _handleBackendClickInner(target, isSentenceBySentence(target));
+}
+
+function _handleBackendClickInner(target, sentenceBySentence) {
+  richBlockMap = null;
+
+  // Check for text selection
   const selected = getSelectedTextFromElement(popupTarget);
   if (selected) {
+    richSelectionEntries = null;
+
+    // Rich CE with selection: use block-local extraction via textSpans
+    if (isRichContentEditable(popupTarget)) {
+      richBlockMap = extractEditableBlocks(popupTarget);
+      debugLog("blocks_extracted", {
+        mode: "rich-selection",
+        count: richBlockMap.length,
+        blocks: richBlockMap.map((block) => ({
+          blockIndex: block.blockIndex,
+          tag: block.element.tagName.toLowerCase(),
+          text: clipDebugText(block.text, 240),
+        })),
+      });
+      if (richBlockMap.length > 0) {
+        const entries = getRichSelectionEntries(popupTarget, richBlockMap);
+        if (entries && entries.length > 0) {
+          richSelectionEntries = entries;
+          selectionRange = { start: 0, end: 0 }; // placeholder — offsets are per-entry
+          textBaseOffset = 0;
+
+          if (!sentenceBySentence) {
+            generateWithBackendRichSelection(target, entries);
+            return;
+          }
+
+          // Build segments from the selected text of each entry
+          const allSegments = [];
+          for (const entry of entries) {
+            const localSegments = estimateSentenceSegments(entry.text);
+            for (const seg of localSegments) {
+              // Adjust offsets to be relative to the block, not the selected substring
+              seg.startOffset += entry.localStart;
+              seg.endOffset += entry.localStart;
+              seg._domBlock = entry.block;
+              allSegments.push(seg);
+            }
+          }
+
+          const totalText = entries.map(e => e.text).join("\n");
+          debugLog("selection_mode_resolved", {
+            mode: "rich-selection",
+            entryCount: entries.length,
+            segmentCount: allSegments.length,
+            totalText,
+          });
+
+          if (shouldUseProgressiveLongTextFlow(totalText, allSegments)) {
+            startProgressiveReview(target, allSegments);
+          } else if (shouldUseBatchFlow(totalText, allSegments)) {
+            generateBatchWithBackend(target, allSegments);
+          } else {
+            // Single-suggestion mode: send only the selected text
+            generateWithBackendRichSelection(target, entries);
+          }
+          return;
+        }
+      }
+    }
+
+    // Plain text selection (input/textarea/plaintext CE)
+    richSelectionEntries = null;
     selectionRange = { start: selected.start, end: selected.end };
-    console.log(`[gramma2] selection mode: ${selected.text.length} chars`);
     const text = selected.text.trim();
-    // textBaseOffset = selection start + leading whitespace trimmed
     const leadingTrimmed = selected.text.length - selected.text.trimStart().length;
     textBaseOffset = selected.start + leadingTrimmed;
+    debugLog("selection_mode_resolved", {
+      mode: "plain-selection",
+      text,
+      start: selected.start,
+      end: selected.end,
+    });
+
+    if (!sentenceBySentence) {
+      generateWithBackend(target);
+      return;
+    }
+
     const segments = estimateSentenceSegments(text);
     if (shouldUseProgressiveLongTextFlow(text, segments)) {
-      startProgressiveReview(backend, segments);
+      startProgressiveReview(target, segments);
     } else if (shouldUseBatchFlow(text, segments)) {
-      generateBatchWithBackend(backend, segments);
+      generateBatchWithBackend(target, segments);
     } else {
-      generateWithBackend(backend);
+      generateWithBackend(target);
     }
     return;
   }
 
   selectionRange = null;
+
+  // Rich contenteditable: use block-local segmentation
+  if (isRichContentEditable(popupTarget)) {
+    richBlockMap = extractEditableBlocks(popupTarget);
+    if (richBlockMap.length > 0) {
+      textBaseOffset = 0;
+
+      if (!sentenceBySentence) {
+        generateWithBackend(target);
+        return;
+      }
+
+      const allSegments = [];
+      for (const block of richBlockMap) {
+        const localSegments = estimateSentenceSegments(block.text);
+        for (const seg of localSegments) {
+          seg._domBlock = block; // attach domBlock reference to each segment
+          allSegments.push(seg);
+        }
+      }
+      const totalText = richBlockMap.map(b => b.text).join("\n");
+      if (!totalText.trim()) return;
+
+      if (shouldUseProgressiveLongTextFlow(totalText, allSegments)) {
+        startProgressiveReview(target, allSegments);
+      } else if (shouldUseBatchFlow(totalText, allSegments)) {
+        generateBatchWithBackend(target, allSegments);
+      } else {
+        generateWithBackend(target);
+      }
+      return;
+    }
+  }
+
   const fullRawText = getTextFromElement(popupTarget);
   const leadingTrimmed = fullRawText.length - fullRawText.trimStart().length;
   textBaseOffset = leadingTrimmed;
   const text = fullRawText.trim();
   if (!text) return;
 
+  if (!sentenceBySentence) {
+    generateWithBackend(target);
+    return;
+  }
+
   const segments = estimateSentenceSegments(text);
   if (shouldUseProgressiveLongTextFlow(text, segments)) {
-    startProgressiveReview(backend, segments);
+    startProgressiveReview(target, segments);
   } else if (shouldUseBatchFlow(text, segments)) {
-    generateBatchWithBackend(backend, segments);
+    generateBatchWithBackend(target, segments);
   } else {
-    generateWithBackend(backend);
+    generateWithBackend(target);
   }
 }
 
@@ -646,40 +1602,225 @@ function handleBackendClick(backend) {
 // Existing whole-text flow
 // ---------------------------------------------------------------------------
 
-function generateWithBackend(backend) {
+function generateWithBackend(target) {
   if (!popupTarget) return;
+
+  // Safety: rich selections must not use whole-root slicing
+  if (richSelectionEntries && richSelectionEntries.length > 0) {
+    generateWithBackendRichSelection(target, richSelectionEntries);
+    return;
+  }
+
   const text = selectionRange
     ? getTextFromElement(popupTarget).slice(selectionRange.start, selectionRange.end).trim()
     : getTextFromElement(popupTarget).trim();
   if (!text) return;
+  debugLog("backend_request", {
+    mode: selectionRange ? "selection" : "whole",
+    ...targetFields(target),
+    text,
+  });
 
   activeRequestMode = "whole";
   const requestId = ++pendingRequestId;
+  const debugRequestId = createDebugRequestId();
   showLoading();
 
-  chrome.runtime.sendMessage(
-    { action: "improve", text: text, backend: backend },
-    (response) => {
-      if (requestId !== pendingRequestId) return;
-      if (response && response.suggestions) {
-        showSuggestions(response.suggestions);
-      } else {
-        showError(response?.error || "Failed to get suggestions");
-      }
+  const msg = {
+    action: "improve",
+    text: text,
+    ...targetFields(target),
+    debug_session_id: ensureDebugSessionId(),
+    debug_request_id: debugRequestId,
+  };
+  if (target.backend === "codex") {
+    const ctx = detectPageContext();
+    if (ctx) msg.context = ctx;
+  }
 
+  chrome.runtime.sendMessage(msg, (response) => {
+    if (requestId !== pendingRequestId) return;
+    debugLog("backend_response", {
+      mode: selectionRange ? "selection" : "whole",
+      ...targetFields(target),
+      requestId: debugRequestId,
+      response: response?.suggestions || null,
+      format: response?.format || null,
+      error: response?.error || null,
+    });
+    if (response && response.suggestions) {
+      showSuggestions(response.suggestions, response.format);
+    } else {
+      showError(response?.error || "Failed to get suggestions");
     }
-  );
+  });
 }
 
-function showSuggestions(suggestions) {
+function generateWithBackendRichSelection(target, entries) {
+  if (!popupTarget || entries.length === 0) return;
+
+  // For rich CE selection, send only the selected text (from the first entry)
+  const text = entries.map(e => e.text).join(" ").trim();
+  if (!text) return;
+  debugLog("backend_request", {
+    mode: "rich-selection",
+    ...targetFields(target),
+    text,
+    entries: entries.map((entry) => ({
+      blockIndex: entry.block.blockIndex,
+      blockTag: entry.block.element.tagName.toLowerCase(),
+      localStart: entry.localStart,
+      localEnd: entry.localEnd,
+      text: entry.text,
+    })),
+  });
+
+  activeRequestMode = "whole";
+  const requestId = ++pendingRequestId;
+  const debugRequestId = createDebugRequestId();
+  showLoading();
+
+  const msg = {
+    action: "improve",
+    text: text,
+    ...targetFields(target),
+    debug_session_id: ensureDebugSessionId(),
+    debug_request_id: debugRequestId,
+  };
+  if (target.backend === "codex") {
+    const ctx = detectPageContext();
+    if (ctx) msg.context = ctx;
+  }
+
+  chrome.runtime.sendMessage(msg, (response) => {
+    if (requestId !== pendingRequestId) return;
+    debugLog("backend_response", {
+      mode: "rich-selection",
+      ...targetFields(target),
+      requestId: debugRequestId,
+      response: response?.suggestions || null,
+      format: response?.format || null,
+      error: response?.error || null,
+    });
+    if (response && response.suggestions) {
+      showRichSelectionSuggestions(response.suggestions, entries, response.format);
+    } else {
+      showError(response?.error || "Failed to get suggestions");
+    }
+  });
+}
+
+function showRichSelectionSuggestions(suggestions, entries, format) {
+  const isHtml = format === "html";
+  debugLog("suggestions_rendered", {
+    mode: "rich-selection",
+    suggestions,
+    entryCount: entries.length,
+    format,
+  });
+
+  contentEl.innerHTML = suggestions.map((s, i) => {
+    if (isHtml) {
+      return `<div class="gramma2-suggestion gramma2-suggestion-html" data-index="${i}">${s}</div>`;
+    }
+    return `<div class="gramma2-suggestion" data-index="${i}">
+       ${escapeHtml(s)}
+     </div>`;
+  }).join("");
+
+  contentEl.querySelectorAll(".gramma2-suggestion").forEach((el, i) => {
+    el.addEventListener("mousedown", (e) => e.preventDefault());
+    el.addEventListener("click", () => {
+      if (!popupTarget) return;
+
+      // HTML format: insert directly as rich content
+      if (isHtml) {
+        applyHtmlToContentEditable(popupTarget, suggestions[i]);
+        hidePopup();
+        return;
+      }
+
+      // Apply replacement to each entry's block using block-local replacement
+      if (entries.length === 1) {
+        const entry = entries[0];
+        refreshBlockSpans(entry.block);
+        debugLog("apply_attempt", {
+          mode: "rich-selection",
+          source: "showRichSelectionSuggestions",
+          path: "block-local",
+          replacement: suggestions[i],
+          localStart: entry.localStart,
+          localEnd: entry.localEnd,
+          blockBefore: getDebugBlockSnapshot(entry.block),
+          editorBefore: getDebugEditorSnapshot(popupTarget),
+        });
+        const ok = replaceRangeInBlock(entry.block, entry.localStart, entry.localEnd, suggestions[i]);
+        debugLog("apply_result", {
+          mode: "rich-selection",
+          source: "showRichSelectionSuggestions",
+          path: "block-local",
+          success: ok,
+          localStart: entry.localStart,
+          localEnd: entry.localEnd,
+          blockAfter: getDebugBlockSnapshot(entry.block),
+          editorAfter: getDebugEditorSnapshot(popupTarget),
+        });
+        if (ok) {
+          hidePopup();
+          return;
+        }
+        showRichTextFallback(suggestions[i]);
+        return;
+      }
+
+      debugLog("apply_result", {
+        mode: "rich-selection",
+        source: "showRichSelectionSuggestions",
+        path: "whole-root-fallback",
+        success: false,
+        error: "disabled_for_rich_selection",
+        selectionRange,
+        editorAfter: getDebugEditorSnapshot(popupTarget),
+      });
+      showRichTextFallback(suggestions[i]);
+    });
+  });
+}
+
+function applyHtmlToContentEditable(el, html) {
+  el.focus();
+  document.execCommand("selectAll");
+  // Use insertHTML to preserve rich formatting from the LLM
+  const ok = document.execCommand("insertHTML", false, html);
+  if (!ok) {
+    // Fallback: set innerHTML directly
+    el.innerHTML = html;
+  }
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  return true;
+}
+
+function showSuggestions(suggestions, format) {
   const isRich = popupTarget && !isPlainTextSurface(popupTarget);
   const isSelection = !!selectionRange;
+  const isHtml = format === "html";
 
-  contentEl.innerHTML = suggestions.map((s, i) =>
-    `<div class="gramma2-suggestion" data-index="${i}">
+  debugLog("suggestions_rendered", {
+    mode: isSelection ? "selection" : "whole",
+    suggestions,
+    isRich,
+    format,
+  });
+
+  contentEl.innerHTML = suggestions.map((s, i) => {
+    // For HTML format, render a preview of the formatted content
+    if (isHtml) {
+      return `<div class="gramma2-suggestion gramma2-suggestion-html" data-index="${i}">${s}</div>`;
+    }
+    return `<div class="gramma2-suggestion" data-index="${i}">
        ${escapeHtml(s)}
-     </div>`
-  ).join("");
+     </div>`;
+  }).join("");
 
   contentEl.querySelectorAll(".gramma2-suggestion").forEach((el, i) => {
     el.addEventListener("mousedown", (e) => {
@@ -687,6 +1828,13 @@ function showSuggestions(suggestions) {
     });
     el.addEventListener("click", () => {
       if (!popupTarget) return;
+
+      // HTML format from Codex: insert directly as rich content
+      if (isHtml && isRich) {
+        applyHtmlToContentEditable(popupTarget, suggestions[i]);
+        hidePopup();
+        return;
+      }
 
       if (isSelection) {
         const applied = replaceSelectionInElement(popupTarget, suggestions[i]);
@@ -705,8 +1853,8 @@ function showSuggestions(suggestions) {
     });
   });
 
-  // For whole-field rich contenteditable, add a warning label
-  if (isRich && !isSelection) {
+  // For whole-field rich contenteditable without HTML format, add a warning label
+  if (isRich && !isSelection && !isHtml) {
     const warning = document.createElement("div");
     warning.className = "gramma2-rich-warning";
     warning.textContent = "Rich text detected — click to see apply options";
@@ -714,15 +1862,64 @@ function showSuggestions(suggestions) {
   }
 }
 
+function canApplyPlainInRichFallback() {
+  if (!popupTarget || !isRichContentEditable(popupTarget)) return true;
+  return !(richSelectionEntries && richSelectionEntries.length > 1);
+}
+
+function applyPlainSuggestionInRichFallback(suggestion) {
+  if (!popupTarget) return false;
+
+  if (richSelectionEntries && richSelectionEntries.length === 1) {
+    const entry = richSelectionEntries[0];
+    refreshBlockSpans(entry.block);
+    return replaceRangeInBlock(entry.block, entry.localStart, entry.localEnd, suggestion);
+  }
+
+  // Multi-block rich selection uses a placeholder selectionRange {0,0} — skip
+  // to whole-field replacement below to avoid prepending instead of replacing.
+  if (selectionRange && !(richSelectionEntries && richSelectionEntries.length > 1)) {
+    const ok = replaceRangeViaExecCommand(
+      popupTarget, selectionRange.start, selectionRange.end, suggestion
+    );
+    if (!ok) {
+      // Last resort — full text replacement
+      const fullText = getTextFromElement(popupTarget);
+      const newText =
+        fullText.slice(0, selectionRange.start) +
+        suggestion +
+        fullText.slice(selectionRange.end);
+      popupTarget.innerText = newText;
+      popupTarget.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    return true;
+  }
+
+  // Whole-field replacement — select all and replace via execCommand
+  popupTarget.focus();
+  document.execCommand('selectAll');
+  const ok = document.execCommand('insertText', false, suggestion);
+  if (!ok) {
+    popupTarget.innerText = suggestion;
+    popupTarget.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  return true;
+}
+
 function showRichTextFallback(suggestion) {
+  const canApplyPlain = canApplyPlainInRichFallback();
+  const subtitle = canApplyPlain
+    ? "Auto-apply may change formatting. Choose an option:"
+    : "This selection spans multiple rich-text blocks. Applying may flatten formatting.";
+  const applyLabel = canApplyPlain ? "Apply as plain text" : "Apply anyway";
   contentEl.innerHTML = `
     <div class="gramma2-rich-fallback">
       <div class="gramma2-rich-fallback-title">Rich text detected</div>
-      <div class="gramma2-rich-fallback-subtitle">Auto-apply may change formatting. Choose an option:</div>
+      <div class="gramma2-rich-fallback-subtitle">${escapeHtml(subtitle)}</div>
       <div class="gramma2-review-suggestion">${escapeHtml(suggestion)}</div>
       <div class="gramma2-review-actions">
         <button class="gramma2-btn-primary gramma2-copy-suggestion">Copy to clipboard</button>
-        <button class="gramma2-btn-secondary gramma2-apply-plain">Apply as plain text</button>
+        <button class="gramma2-btn-secondary gramma2-apply-plain">${escapeHtml(applyLabel)}</button>
         <button class="gramma2-btn-secondary gramma2-cancel">Cancel</button>
       </div>
     </div>`;
@@ -739,20 +1936,7 @@ function showRichTextFallback(suggestion) {
   });
 
   contentEl.querySelector(".gramma2-apply-plain").addEventListener("click", () => {
-    if (!popupTarget) return;
-    if (selectionRange) {
-      // Force plain text replacement via innerText manipulation
-      const fullText = getTextFromElement(popupTarget);
-      const newText =
-        fullText.slice(0, selectionRange.start) +
-        suggestion +
-        fullText.slice(selectionRange.end);
-      popupTarget.innerText = newText;
-      popupTarget.dispatchEvent(new Event("input", { bubbles: true }));
-    } else {
-      popupTarget.innerText = suggestion;
-      popupTarget.dispatchEvent(new Event("input", { bubbles: true }));
-    }
+    if (!applyPlainSuggestionInRichFallback(suggestion)) return;
     hidePopup();
   });
 
@@ -765,20 +1949,34 @@ function showRichTextFallback(suggestion) {
 // Batch flow (Step 6)
 // ---------------------------------------------------------------------------
 
-function generateBatchWithBackend(backend, segments) {
+function generateBatchWithBackend(target, segments) {
   if (!popupTarget) return;
 
   activeRequestMode = "batch";
   const requestId = ++pendingRequestId;
+  const debugRequestId = createDebugRequestId();
   showLoading();
   captureUserSelectionState();
 
   const sentences = segments.map(s => s.content);
 
   chrome.runtime.sendMessage(
-    { action: "improve-batch", sentences: sentences, backend: backend },
+    {
+      action: "improve-batch",
+      sentences: sentences,
+      ...targetFields(target),
+      debug_session_id: ensureDebugSessionId(),
+      debug_request_id: debugRequestId,
+    },
     (response) => {
       if (requestId !== pendingRequestId) return;
+      debugLog("backend_response", {
+        mode: "batch",
+        ...targetFields(target),
+        requestId: debugRequestId,
+        response: response?.results || null,
+        error: response?.error || null,
+      });
       if (response && response.results) {
         handleBatchResults(response.results, segments);
       } else {
@@ -797,6 +1995,7 @@ function handleBatchResults(results, segments) {
     endOffset: segments[i].endOffset,
     leadingWhitespace: segments[i].leadingWhitespace,
     trailingWhitespace: segments[i].trailingWhitespace,
+    domBlock: segments[i]._domBlock || null,
     status: "pending",
   }));
 
@@ -930,10 +2129,39 @@ function showCurrentReviewItem() {
 
 function applyCurrentReviewItem() {
   const item = reviewItems[currentReviewIndex];
-  const fullText = getTextFromElement(popupTarget);
   const replacement = item.leadingWhitespace + item.suggestion + item.trailingWhitespace;
+
+  // Block-local path for rich contenteditable
+  if (item.domBlock) {
+    refreshBlockSpans(item.domBlock);
+    const ok = replaceRangeInBlock(item.domBlock, item.startOffset, item.endOffset, replacement);
+    if (ok) {
+      const delta = replacement.length - (item.endOffset - item.startOffset);
+      item.status = "applied";
+      // Only update offsets of later items in the SAME dom block
+      for (let i = currentReviewIndex + 1; i < reviewItems.length; i++) {
+        if (reviewItems[i].status !== "pending") continue;
+        if (reviewItems[i].domBlock === item.domBlock) {
+          reviewItems[i].startOffset += delta;
+          reviewItems[i].endOffset += delta;
+        }
+      }
+      currentReviewIndex++;
+      showCurrentReviewItem();
+      return;
+    }
+    // Block-local failed — skip rather than do destructive replacement
+    item.status = "ignored";
+    currentReviewIndex++;
+    showCurrentReviewItem();
+    return;
+  }
+
+  // Plain text path
   const absStart = item.startOffset + textBaseOffset;
   const absEnd = item.endOffset + textBaseOffset;
+
+  const fullText = getTextFromElement(popupTarget);
   const newText =
     fullText.slice(0, absStart) +
     replacement +
@@ -963,18 +2191,50 @@ function applyAllRemainingReviewItems() {
   if (!popupTarget) return;
   const pending = reviewItems
     .map((item, i) => ({ item, i }))
-    .filter(({ item }) => item.status === "pending")
-    .reverse();
+    .filter(({ item }) => item.status === "pending");
 
-  let fullText = getTextFromElement(popupTarget);
-  for (const { item } of pending) {
-    const replacement = item.leadingWhitespace + item.suggestion + item.trailingWhitespace;
-    const absStart = item.startOffset + textBaseOffset;
-    const absEnd = item.endOffset + textBaseOffset;
-    fullText = fullText.slice(0, absStart) + replacement + fullText.slice(absEnd);
-    item.status = "applied";
+  // Block-local path: group by domBlock, apply reverse within each
+  const blockLocal = pending.filter(({ item }) => item.domBlock);
+  const plainItems = pending.filter(({ item }) => !item.domBlock);
+
+  if (blockLocal.length > 0) {
+    const byBlock = new Map();
+    for (const { item } of blockLocal) {
+      if (!byBlock.has(item.domBlock)) byBlock.set(item.domBlock, []);
+      byBlock.get(item.domBlock).push(item);
+    }
+    for (const [domBlock, group] of byBlock) {
+      refreshBlockSpans(domBlock);
+      const reversed = [...group].sort((a, b) => b.startOffset - a.startOffset);
+      for (const item of reversed) {
+        const replacement = item.leadingWhitespace + item.suggestion + item.trailingWhitespace;
+        const ok = replaceRangeInBlock(item.domBlock, item.startOffset, item.endOffset, replacement);
+        if (ok) {
+          item.status = "applied";
+          refreshBlockSpans(domBlock);
+        }
+      }
+    }
+    if (plainItems.length === 0) {
+      hidePopup();
+      return;
+    }
   }
-  setTextOnElement(popupTarget, fullText);
+
+  // Plain text path for remaining items
+  if (plainItems.length > 0) {
+    const reversed = [...plainItems].reverse();
+    let fullText = getTextFromElement(popupTarget);
+    for (const { item } of reversed) {
+      if (item.status === "applied") continue;
+      const replacement = item.leadingWhitespace + item.suggestion + item.trailingWhitespace;
+      const absStart = item.startOffset + textBaseOffset;
+      const absEnd = item.endOffset + textBaseOffset;
+      fullText = fullText.slice(0, absStart) + replacement + fullText.slice(absEnd);
+      item.status = "applied";
+    }
+    setTextOnElement(popupTarget, fullText);
+  }
   hidePopup();
 }
 
@@ -992,6 +2252,13 @@ function showReviewDone() {
 // ---------------------------------------------------------------------------
 
 function buildReviewBlocks(text, segments) {
+  if (richBlockMap && richBlockMap.length > 0) {
+    return buildRichReviewBlocks(segments);
+  }
+  return buildPlainReviewBlocks(text, segments);
+}
+
+function buildPlainReviewBlocks(text, segments) {
   const blocks = [];
   let blockSentences = [];
   let blockStart = null;
@@ -1015,6 +2282,7 @@ function buildReviewBlocks(text, segments) {
         endOffset: blockEnd,
         originalText: text.slice(blockStart, blockEnd),
         sentenceIndexes: [...blockSentences],
+        domBlock: null,
         status: "queued",
         suggestion: null,
         requestId: null,
@@ -1035,6 +2303,7 @@ function buildReviewBlocks(text, segments) {
       endOffset: blockEnd,
       originalText: text.slice(blockStart, blockEnd),
       sentenceIndexes: [...blockSentences],
+      domBlock: null,
       status: "queued",
       suggestion: null,
       requestId: null,
@@ -1044,11 +2313,77 @@ function buildReviewBlocks(text, segments) {
   return blocks;
 }
 
-function startProgressiveReview(backend, segments) {
+function buildRichReviewBlocks(allSegments) {
+  const blocks = [];
+
+  // Group segments by their domBlock
+  const byBlock = new Map();
+  for (let i = 0; i < allSegments.length; i++) {
+    const seg = allSegments[i];
+    const domBlock = seg._domBlock;
+    if (!domBlock) continue;
+    if (!byBlock.has(domBlock)) byBlock.set(domBlock, []);
+    byBlock.get(domBlock).push({ seg, globalIdx: i });
+  }
+
+  for (const [domBlock, localSegments] of byBlock) {
+    let group = [];
+    let groupStart = null;
+    let groupEnd = null;
+
+    for (const { seg, globalIdx } of localSegments) {
+      if (group.length === 0) {
+        groupStart = seg.startOffset;
+        groupEnd = seg.endOffset;
+        group.push(globalIdx);
+        continue;
+      }
+
+      const newLength = seg.endOffset - groupStart;
+      if (newLength > BLOCK_TARGET_MAX_CHARS || group.length >= BLOCK_MAX_SENTENCES) {
+        blocks.push({
+          blockIndex: blocks.length,
+          startOffset: groupStart,
+          endOffset: groupEnd,
+          originalText: domBlock.text.slice(groupStart, groupEnd),
+          sentenceIndexes: [...group],
+          domBlock: domBlock,
+          status: "queued",
+          suggestion: null,
+          requestId: null,
+        });
+        groupStart = seg.startOffset;
+        groupEnd = seg.endOffset;
+        group = [globalIdx];
+      } else {
+        groupEnd = seg.endOffset;
+        group.push(globalIdx);
+      }
+    }
+
+    if (group.length > 0) {
+      blocks.push({
+        blockIndex: blocks.length,
+        startOffset: groupStart,
+        endOffset: groupEnd,
+        originalText: domBlock.text.slice(groupStart, groupEnd),
+        sentenceIndexes: [...group],
+        domBlock: domBlock,
+        status: "queued",
+        suggestion: null,
+        requestId: null,
+      });
+    }
+  }
+
+  return blocks;
+}
+
+function startProgressiveReview(target, segments) {
   cleanupProgressiveSession();
 
   activeRequestMode = "progressive";
-  progressiveBackend = backend;
+  progressiveTarget = target;
   longTextSessionId++;
   aggressiveApplyAll = false;
 
@@ -1086,9 +2421,11 @@ function cleanupProgressiveSession() {
   if (popupTarget && activeRequestMode === "progressive") {
     popupTarget.removeEventListener("input", onProgressiveTargetInput);
   }
-  progressiveBackend = null;
+  progressiveTarget = null;
   aggressiveApplyAll = false;
   isApplyingBlock = false;
+  // Note: richBlockMap is NOT cleared here — it's set by handleBackendClick
+  // and must survive into the progressive review session that follows.
 }
 
 function getQueueDepth(backend) {
@@ -1116,7 +2453,7 @@ function scheduleMoreBlocks() {
   }
 
   const resolvedThrough = getResolvedThrough();
-  const maxAhead = getQueueDepth(progressiveBackend);
+  const maxAhead = getQueueDepth(progressiveTarget.backend);
 
   const aheadCount = reviewBlocks.filter(b =>
     b.blockIndex > resolvedThrough &&
@@ -1144,20 +2481,36 @@ function dispatchBlock(block) {
   }
   block.status = "in_flight";
   const sessionId = longTextSessionId;
-  console.log(`[gramma2] dispatch block ${block.blockIndex} (session ${sessionId})`);
+  const debugRequestId = createDebugRequestId();
+  debugLog("backend_request", {
+    mode: "progressive-block",
+    ...targetFields(progressiveTarget),
+    blockIndex: block.blockIndex,
+    text: block.originalText,
+    requestId: debugRequestId,
+  });
 
   chrome.runtime.sendMessage(
     {
       action: "improve-block",
       text: block.originalText,
-      backend: progressiveBackend,
+      ...targetFields(progressiveTarget),
       sessionId: sessionId,
       blockIndex: block.blockIndex,
+      debug_session_id: ensureDebugSessionId(),
+      debug_request_id: debugRequestId,
     },
     (response) => {
       if (sessionId !== longTextSessionId) return;
+      debugLog("backend_response", {
+        mode: "progressive-block",
+        ...targetFields(progressiveTarget),
+        blockIndex: block.blockIndex,
+        requestId: debugRequestId,
+        response: response?.suggestion || null,
+        error: response?.error || null,
+      });
       if (response && response.suggestion) {
-        console.log(`[gramma2] block ${response.blockIndex} ready`);
         handleReadyBlock(response.blockIndex, response.suggestion);
       } else {
         block.status = "failed";
@@ -1341,9 +2694,38 @@ function showBlockError(block) {
 
 function applyCurrentBlock() {
   const block = reviewBlocks[currentBlockIndex];
-  const fullText = getTextFromElement(popupTarget);
+
+  // Block-local path for rich contenteditable
+  if (block.domBlock) {
+    isApplyingBlock = true;
+    refreshBlockSpans(block.domBlock);
+    const ok = replaceRangeInBlock(block.domBlock, block.startOffset, block.endOffset, block.suggestion);
+    isApplyingBlock = false;
+    if (ok) {
+      const delta = block.suggestion.length - (block.endOffset - block.startOffset);
+      block.status = "applied";
+      // Only update offsets of later blocks in the SAME dom block
+      for (let i = block.blockIndex + 1; i < reviewBlocks.length; i++) {
+        if (reviewBlocks[i].domBlock === block.domBlock) {
+          reviewBlocks[i].startOffset += delta;
+          reviewBlocks[i].endOffset += delta;
+        }
+      }
+      moveToNextBlock();
+      return;
+    }
+    // Fall through to show fallback UI (don't do destructive whole-root replacement)
+    console.warn("[gramma2] block-local apply failed, showing fallback");
+    block.status = "ignored";
+    moveToNextBlock();
+    return;
+  }
+
+  // Plain text path
   const absStart = block.startOffset + textBaseOffset;
   const absEnd = block.endOffset + textBaseOffset;
+
+  const fullText = getTextFromElement(popupTarget);
   const newText =
     fullText.slice(0, absStart) +
     block.suggestion +
@@ -1356,7 +2738,6 @@ function applyCurrentBlock() {
   const delta = block.suggestion.length - (block.endOffset - block.startOffset);
   block.status = "applied";
 
-  // Update offsets of all later blocks
   for (let i = block.blockIndex + 1; i < reviewBlocks.length; i++) {
     reviewBlocks[i].startOffset += delta;
     reviewBlocks[i].endOffset += delta;
@@ -1379,14 +2760,51 @@ function moveToNextBlock() {
 function applyAllRemainingBlocks() {
   if (!popupTarget) return;
 
+  // For rich CE with block-local mode, apply ready blocks sequentially
+  // then switch to aggressive for remaining
+  const readyBlocks = reviewBlocks.filter(b => b.status === "ready");
+  if (readyBlocks.some(b => b.domBlock)) {
+    isApplyingBlock = true;
+    for (const block of readyBlocks) {
+      if (block.domBlock) {
+        refreshBlockSpans(block.domBlock);
+        const ok = replaceRangeInBlock(block.domBlock, block.startOffset, block.endOffset, block.suggestion);
+        if (ok) {
+          block.status = "applied";
+          const delta = block.suggestion.length - (block.endOffset - block.startOffset);
+          for (let i = block.blockIndex + 1; i < reviewBlocks.length; i++) {
+            if (reviewBlocks[i].domBlock === block.domBlock) {
+              reviewBlocks[i].startOffset += delta;
+              reviewBlocks[i].endOffset += delta;
+            }
+          }
+        } else {
+          block.status = "ignored";
+          console.warn(`[gramma2] rich block ${block.blockIndex} failed during eager apply-all, ignoring`);
+        }
+      }
+    }
+    isApplyingBlock = false;
+
+    const pending = reviewBlocks.filter(b => b.status === "queued" || b.status === "in_flight");
+    if (pending.length === 0) {
+      finishAggressiveApplyAll();
+      return;
+    }
+
+    // Continue with aggressive mode for remaining blocks
+    aggressiveApplyAll = true;
+    scheduleMoreBlocks();
+    showAggressiveProgress();
+    return;
+  }
+
   const pending = reviewBlocks.filter(b => b.status === "queued" || b.status === "in_flight");
   if (pending.length === 0) {
-    // All blocks ready — apply now
     finishAggressiveApplyAll();
     return;
   }
 
-  // Switch to aggressive mode
   aggressiveApplyAll = true;
   scheduleMoreBlocks();
   showAggressiveProgress();
@@ -1411,24 +2829,67 @@ function showAggressiveProgress() {
 function finishAggressiveApplyAll() {
   if (!popupTarget) return;
 
-  // Apply all ready blocks from end to start
-  const toApply = reviewBlocks
-    .filter(b => b.status === "ready")
-    .reverse();
+  const toApply = reviewBlocks.filter(b => b.status === "ready");
 
-  let fullText = getTextFromElement(popupTarget);
-  for (const block of toApply) {
-    const absStart = block.startOffset + textBaseOffset;
-    const absEnd = block.endOffset + textBaseOffset;
-    fullText = fullText.slice(0, absStart) + block.suggestion + fullText.slice(absEnd);
-    block.status = "applied";
+  // Step 1: Partition into rich (domBlock) and plain blocks
+  const richBlocks = toApply.filter(b => b.domBlock);
+  const plainBlocks = toApply.filter(b => !b.domBlock);
+
+  // Step 2: Apply rich blocks block-locally — NEVER fall through to whole-field
+  if (richBlocks.length > 0) {
+    isApplyingBlock = true;
+    const byBlock = new Map();
+    for (const block of richBlocks) {
+      if (!byBlock.has(block.domBlock)) byBlock.set(block.domBlock, []);
+      byBlock.get(block.domBlock).push(block);
+    }
+
+    for (const [domBlock, group] of byBlock) {
+      refreshBlockSpans(domBlock);
+      const reversed = [...group].sort((a, b) => b.startOffset - a.startOffset);
+      for (const block of reversed) {
+        const ok = replaceRangeInBlock(block.domBlock, block.startOffset, block.endOffset, block.suggestion);
+        if (ok) {
+          block.status = "applied";
+          // Update offsets of later blocks in the same domBlock
+          const delta = block.suggestion.length - (block.endOffset - block.startOffset);
+          for (let i = block.blockIndex + 1; i < reviewBlocks.length; i++) {
+            if (reviewBlocks[i].domBlock === block.domBlock) {
+              reviewBlocks[i].startOffset += delta;
+              reviewBlocks[i].endOffset += delta;
+            }
+          }
+          refreshBlockSpans(domBlock);
+        } else {
+          // Rich block failed — mark ignored, do NOT fall through to whole-field
+          block.status = "ignored";
+          console.warn(`[gramma2] rich block ${block.blockIndex} failed during aggressive apply-all, ignoring`);
+        }
+      }
+    }
+    isApplyingBlock = false;
   }
 
-  isApplyingBlock = true;
-  setTextOnElement(popupTarget, fullText);
-  isApplyingBlock = false;
+  // Step 3: Apply plain blocks separately via whole-field fallback (safe — offsets are global)
+  if (plainBlocks.length > 0) {
+    const reversed = [...plainBlocks].sort((a, b) => b.startOffset - a.startOffset);
+    let fullText = getTextFromElement(popupTarget);
+    for (const block of reversed) {
+      const absStart = block.startOffset + textBaseOffset;
+      const absEnd = block.endOffset + textBaseOffset;
+      fullText = fullText.slice(0, absStart) + block.suggestion + fullText.slice(absEnd);
+      block.status = "applied";
+    }
+    isApplyingBlock = true;
+    setTextOnElement(popupTarget, fullText);
+    isApplyingBlock = false;
+  }
 
-  hidePopup();
+  // Step 4: Only hide when all blocks are resolved
+  const unresolved = toApply.filter(b => b.status !== "applied" && b.status !== "ignored");
+  if (unresolved.length === 0) {
+    hidePopup();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1461,8 +2922,38 @@ popupEl.appendChild(contentEl);
 
 document.body.appendChild(popupEl);
 
+// Make popup draggable via toolbar background
+(function initDrag() {
+  let dragging = false;
+  let dragOffsetX = 0;
+  let dragOffsetY = 0;
+
+  toolbarEl.addEventListener("mousedown", (e) => {
+    // Only drag from toolbar background, not from buttons/tabs
+    if (e.target.closest(".gramma2-tab")) return;
+    dragging = true;
+    const rect = popupEl.getBoundingClientRect();
+    dragOffsetX = e.clientX - rect.left;
+    dragOffsetY = e.clientY - rect.top;
+    e.preventDefault();
+  });
+
+  document.addEventListener("mousemove", (e) => {
+    if (!dragging) return;
+    const x = e.clientX - dragOffsetX + window.scrollX;
+    const y = e.clientY - dragOffsetY + window.scrollY;
+    popupEl.style.left = x + "px";
+    popupEl.style.top = y + "px";
+  });
+
+  document.addEventListener("mouseup", () => {
+    dragging = false;
+  });
+})();
+
 // Focus tracking
 document.addEventListener("focusin", (e) => {
+  if (!_enabled) return;
   const target = getDeepActiveElement() || e.target;
   if (isEditableTextElement(target)) {
     currentElement = target;
@@ -1472,6 +2963,7 @@ document.addEventListener("focusin", (e) => {
 
 // Reposition icon when selection changes within an editable element
 document.addEventListener("selectionchange", () => {
+  if (!_enabled) return;
   if (!currentElement || popupEl.style.display !== "none") return;
   positionIcon(currentElement);
 });

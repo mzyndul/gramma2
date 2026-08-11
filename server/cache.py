@@ -3,7 +3,7 @@ import threading
 import time
 from collections import OrderedDict
 
-PROMPT_VERSION = "2"
+PROMPT_VERSION = "3"
 MAX_CACHE_SIZE = 1000
 CACHE_TTL_SECONDS = 3600
 

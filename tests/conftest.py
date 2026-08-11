@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import time
 import threading
-from http.server import HTTPServer, SimpleHTTPRequestHandler
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -154,6 +154,12 @@ def _wait_for_exit(pids, *, timeout):
 # Mock grammar server on port 8555 (deterministic, no real LLM)
 # ---------------------------------------------------------------------------
 
+_DEFAULT_MOCK_MODELS = [
+    {"name": "granite4:tiny-h", "label": "granite4"},
+    {"name": "qwen3.5:9b", "label": "qwen3.5"},
+]
+
+
 class _MockGrammarHandler(SimpleHTTPRequestHandler):
     # Sentences that the mock will return unchanged (for testing 0-change and partial-change)
     UNCHANGED_PREFIXES = ("This sentence is perfect",)
@@ -161,15 +167,47 @@ class _MockGrammarHandler(SimpleHTTPRequestHandler):
     # Class-level delay for /improve requests (ms). Set by fixtures for timing tests.
     _improve_delay_ms = 0
 
+    # Track received debug-log requests (class-level list, shared across handler instances)
+    debug_log_records = []
+
+    # Models reported by GET /models. Set to None to simulate Ollama being down.
+    models = _DEFAULT_MOCK_MODELS.copy()
+    codex_available = True
+
+    # Track the bodies of received /improve requests, so tests can assert which
+    # model the extension asked for.
+    improve_requests = []
+
     def do_OPTIONS(self):
         self.send_response(200)
         self._cors_headers()
         self.end_headers()
 
+    def do_GET(self):
+        if self.path != "/models":
+            return super().do_GET()
+        if self.__class__.models is None:
+            status, body = 503, {
+                "error": "cannot reach Ollama",
+                "codex_available": self.__class__.codex_available,
+            }
+        else:
+            status, body = 200, {
+                "models": self.__class__.models,
+                "codex_available": self.__class__.codex_available,
+            }
+        self.send_response(status)
+        self._cors_headers()
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(body).encode())
+
     def _improve_suggestion(self, text):
         """Generate a suggestion for the given text. Unchanged prefixes return text as-is."""
         if any(text.startswith(p) for p in self.UNCHANGED_PREFIXES):
             return text
+        if text == "Start repeat bridge repeat old finish.":
+            return "Rewrite repeat bridge repeat new finish."
         return f"Fixed: {text}"
 
     def do_POST(self):
@@ -180,7 +218,11 @@ class _MockGrammarHandler(SimpleHTTPRequestHandler):
         except json.JSONDecodeError:
             data = {}
 
-        if self.path == "/improve":
+        if self.path == "/debug-log":
+            self.__class__.debug_log_records.append(data)
+            body = json.dumps({"ok": True})
+        elif self.path == "/improve":
+            self.__class__.improve_requests.append(data)
             if self._improve_delay_ms > 0:
                 time.sleep(self._improve_delay_ms / 1000)
             text = data.get("text", "")
@@ -211,15 +253,19 @@ class _MockGrammarHandler(SimpleHTTPRequestHandler):
 
     def _cors_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
 
     def log_message(self, format, *args):
         pass  # silence request logs during tests
 
 
-class _ReusableHTTPServer(HTTPServer):
+class _ReusableHTTPServer(ThreadingHTTPServer):
+    # Threaded, not the single-threaded HTTPServer: the popup fires GET /models
+    # on open, and a page closed mid-fetch leaves that handler stuck, which on a
+    # single-threaded server blocks every later /improve request too.
     allow_reuse_address = True
+    daemon_threads = True
 
 
 @pytest.fixture(scope="session")
@@ -255,7 +301,10 @@ def test_page_server():
     port = sock.getsockname()[1]
     sock.close()
 
-    server = HTTPServer(("127.0.0.1", port), _Handler)
+    # Threaded for the same reason as the mock API server: a page closed while
+    # a request is in flight must not stall every later one.
+    server = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
+    server.daemon_threads = True
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     yield f"http://127.0.0.1:{port}/test_page.html"
@@ -315,3 +364,98 @@ def slow_improve():
     _MockGrammarHandler._improve_delay_ms = 500
     yield
     _MockGrammarHandler._improve_delay_ms = 0
+
+
+@pytest.fixture
+def debug_log_records():
+    """Provide access to debug-log records received by the mock server, cleared before each test."""
+    _MockGrammarHandler.debug_log_records.clear()
+    yield _MockGrammarHandler.debug_log_records
+
+
+@pytest.fixture
+def improve_requests():
+    """Bodies of /improve requests received by the mock server, cleared before each test."""
+    _MockGrammarHandler.improve_requests.clear()
+    yield _MockGrammarHandler.improve_requests
+
+
+class _MockModelsControl:
+    """Handle for tests to change what GET /models reports, mid-test if needed.
+
+    Tests must not import _MockGrammarHandler themselves: pytest loads this file
+    as `conftest`, so `from tests.conftest import ...` yields a *second* module
+    object whose class is not the one the running server uses.
+    """
+
+    def set(self, models):
+        """Pass a list of {name, label}, or None to simulate Ollama being down."""
+        _MockGrammarHandler.models = models
+
+    def set_codex_available(self, available):
+        _MockGrammarHandler.codex_available = available
+
+
+# The local backend no longer has a fixed "Local" tab — it needs a model ticked
+# in the popup. Most tests exercise the local backend, so seed this one.
+SEEDED_LOCAL_MODEL = "granite4:tiny-h"
+SEEDED_LOCAL_LABEL = "granite4"
+
+
+def set_model_storage(browser_context, extension_id, values):
+    """Write model-related keys into the extension's chrome.storage.local."""
+    page = browser_context.new_page()
+    page.goto(f"chrome-extension://{extension_id}/popup.html")
+    page.wait_for_load_state("domcontentloaded")
+    page.evaluate("v => chrome.storage.local.set(v)", values)
+    page.wait_for_timeout(150)
+    page.close()
+
+
+@pytest.fixture
+def clean_model_storage(browser_context, extension_id):
+    """Start from no selected models, then restore the seed for later tests."""
+    set_model_storage(browser_context, extension_id, {
+        "enabledModels": [],
+        "cachedModels": [],
+        "cachedCodexAvailable": True,
+        "modelsFetchedAt": 0,
+    })
+    yield
+    set_model_storage(browser_context, extension_id, {
+        "enabledModels": [SEEDED_LOCAL_MODEL],
+        "cachedModels": _DEFAULT_MOCK_MODELS,
+    })
+
+
+@pytest.fixture
+def mock_models():
+    control = _MockModelsControl()
+    yield control
+    _MockGrammarHandler.models = _DEFAULT_MOCK_MODELS.copy()
+    _MockGrammarHandler.codex_available = True
+
+
+@pytest.fixture
+def models_unavailable(mock_models):
+    """Make GET /models fail, as if Ollama were down."""
+    mock_models.set(None)
+    yield mock_models
+
+
+@pytest.fixture
+def no_codex(mock_models):
+    """Report Codex as unavailable from GET /models."""
+    mock_models.set_codex_available(False)
+    yield mock_models
+
+
+@pytest.fixture(scope="session")
+def extension_id(browser_context):
+    """Discover the installed extension's ID from a service worker URL."""
+    for sw in browser_context.service_workers:
+        url = sw.url
+        # chrome-extension://<id>/background.js
+        if url.startswith("chrome-extension://") and "background.js" in url:
+            return url.split("/")[2]
+    raise RuntimeError("Could not discover Gramma2 extension ID from service workers")

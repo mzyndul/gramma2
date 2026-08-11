@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body {
+      width: 220px;
+      margin: 0;
+      padding: 12px 16px;
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 13px;
+      color: #333;
+    }
+    h3 {
+      margin: 0 0 12px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .toggle-label {
+      font-weight: 500;
+    }
+    /* Toggle switch */
+    .switch {
+      position: relative;
+      width: 36px;
+      height: 20px;
+    }
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .slider {
+      position: absolute;
+      inset: 0;
+      background: #ccc;
+      border-radius: 20px;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    .slider::before {
+      content: "";
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      left: 3px;
+      bottom: 3px;
+      background: white;
+      border-radius: 50%;
+      transition: transform 0.2s;
+    }
+    input:checked + .slider {
+      background: #4CAF50;
+    }
+    input:checked + .slider::before {
+      transform: translateX(16px);
+    }
+    .setting-group {
+      margin-top: 12px;
+    }
+    .setting-label {
+      font-weight: 500;
+      display: block;
+      margin-bottom: 4px;
+    }
+    .setting-input {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 4px 6px;
+      font-size: 12px;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+    }
+    .setting-input:focus {
+      outline: none;
+      border-color: #4CAF50;
+    }
+    .saved-hint {
+      font-size: 11px;
+      color: #4CAF50;
+      margin-top: 2px;
+      opacity: 0;
+      transition: opacity 0.3s;
+    }
+    .saved-hint.visible {
+      opacity: 1;
+    }
+    .models-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 4px;
+    }
+    .icon-button {
+      border: none;
+      background: none;
+      cursor: pointer;
+      font-size: 13px;
+      line-height: 1;
+      padding: 2px 4px;
+      border-radius: 4px;
+    }
+    .icon-button:hover {
+      background: #eee;
+    }
+    .icon-button:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+    .models-list {
+      max-height: 180px;
+      overflow-y: auto;
+    }
+    .model-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 0;
+    }
+    .model-row label {
+      cursor: pointer;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .model-row.unavailable label {
+      color: #999;
+      text-decoration: line-through;
+    }
+    .models-status {
+      font-size: 11px;
+      color: #888;
+      margin-top: 4px;
+    }
+    .models-status.error {
+      color: #c62828;
+    }
+  </style>
+</head>
+<body>
+  <h3>Gramma2</h3>
+  <div class="toggle-row">
+    <span class="toggle-label">Enabled</span>
+    <label class="switch">
+      <input type="checkbox" id="enabled-toggle">
+      <span class="slider"></span>
+    </label>
+  </div>
+  <div class="toggle-row" style="margin-top: 12px;">
+    <span class="toggle-label">Debug</span>
+    <label class="switch">
+      <input type="checkbox" id="debug-toggle">
+      <span class="slider"></span>
+    </label>
+  </div>
+  <div class="setting-group">
+    <label class="setting-label" for="server-address">Server address</label>
+    <input type="text" id="server-address" class="setting-input" placeholder="http://localhost:8555">
+    <div id="saved-hint" class="saved-hint">Saved</div>
+  </div>
+  <div class="setting-group">
+    <div class="models-header">
+      <span class="setting-label" style="margin-bottom: 0;">Models</span>
+      <button type="button" id="models-refresh" class="icon-button" title="Refresh model list">&#x1F504;</button>
+    </div>
+    <div id="models-list" class="models-list"></div>
+    <div id="models-status" class="models-status"></div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

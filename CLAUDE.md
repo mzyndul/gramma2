@@ -1,22 +1,35 @@
 # CLAUDE.md
 
 ## Project Overview
-Gramma2 — an open-source browser writing assistant. Chrome extension (Manifest V3) + Python FastAPI server. User focuses a text input on any web page, clicks a floating icon, picks a backend (Ollama or Codex), and gets a corrected suggestion displayed in a popup for one-click replacement. Long text is reviewed progressively in sentence-aligned blocks.
+Gramma2 — an open-source browser writing assistant. Chrome extension (Manifest V3) + Python FastAPI server. User focuses a text input on any web page, clicks a floating icon, picks a model tab (any Ollama model they ticked in the popup, or Codex), and gets a corrected suggestion displayed in a popup for one-click replacement. Long text is reviewed progressively in sentence-aligned blocks.
 
 ## Environment Setup
 - Python 3.13.7
 - Always use venv — never install packages into system Python:
   ```bash
-  cd /home/mzyndul/projects/gramma2
+  cd /path/to/gramma2
   python3 -m venv .venv
   source .venv/bin/activate
   ```
 - Dependencies: `pytest`, `pytest-playwright`, `fastapi`, `uvicorn[standard]`, `httpx`
 - Browser: `playwright install chromium` (installs full Chromium, not just headless shell)
 
+## Repo Workflow
+- After every code edit, bump the extension version in [extension/manifest.json](extension/manifest.json) so the updated build is easy to identify after reload.
+
 ## Running Tests
 Always activate venv first: `source .venv/bin/activate`
 
+**Preferred method** — use `run_tests.sh` which handles killing port 8555 and venv activation:
+```bash
+# Full suite
+./run_tests.sh
+
+# Filtered run
+./run_tests.sh -k "debug_toggle or debug_logs"
+```
+
+Manual alternative:
 ```bash
 # Server unit tests
 python3 -m pytest tests/test_server.py -v
@@ -30,9 +43,14 @@ python3 -m pytest tests/ -v
 
 The real server must not be running on port 8555 when running tests.
 
+## Dependencies Policy
+**Do NOT install additional packages or suggest installing external libraries.** All current development and testing needs are covered by the existing dependencies in `requirements.txt`. If a test or feature seems to need an extra library (e.g., xvfb, selenium, etc.), find a way to accomplish it with what is already available. Only suggest new dependencies if the user explicitly asks for something fundamentally impossible with the current stack.
+
 ## Key Technical Decisions
 - **Server**: FastAPI + Uvicorn on port 8555, with in-memory LRU cache (SHA-256 keyed, 1h TTL)
-- **LLM backends**: Ollama (default, local) or Codex CLI (optional, remote). Configurable via env vars `GRAMMA2_OLLAMA_MODEL`, `GRAMMA2_CODEX_MODEL`.
+- **LLM backends**: Ollama (local) or Codex CLI (optional, remote). Requests carry `backend` plus an optional `model`; the model applies to Ollama only and falls back to `GRAMMA2_OLLAMA_MODEL`. Codex uses `GRAMMA2_CODEX_MODEL`.
+- **Model tabs**: `GET /models` proxies Ollama's `/api/tags`. The popup renders a checkbox per model and caches the list; the toolbar shows one tab per ticked model, then Codex. Nothing ticked means Codex only.
+- **Reasoning models**: local calls send `think=false` — otherwise `response` comes back empty under `format=json` and only `thinking` is filled.
 - **Startup validation**: Ollama must be reachable or server exits. Codex is checked but optional.
 - **Extension**: Manifest V3, unpacked developer mode, loaded via `chrome://extensions`
 - **CORS bypass**: Background service worker makes fetch to server (not content script directly)
