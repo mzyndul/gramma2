@@ -124,7 +124,7 @@ lists every suggestion together, so you can work through them in any order.
 
 ### Prerequisites
 
-- Python 3.13.7
+- Python 3.13 or newer
 - [Ollama](https://ollama.com/) running locally
 - Google Chrome or Chromium
 - Linux (primary supported OS)
@@ -243,6 +243,11 @@ nothing, the error names the model so you know which tab to untick.
 - Load the extension unpacked from `extension/` in `chrome://extensions`.
 - After changing extension files, reload the unpacked extension and refresh the target page.
 - Prefer the repository test wrapper, `./run_tests.sh`, for local test runs.
+- After a change that alters how the extension looks, regenerate the README screenshots:
+  `supervisorctl stop gramma2 && python3 tools/make_screenshots.py && supervisorctl start gramma2`.
+  Look at each regenerated image before committing — the script cannot tell a good frame from a bad one.
+- `tests/test_docs.py` fails when the screenshots are older than the code that produced them, and
+  checks that every image the README links to exists.
 
 ## Running Tests
 
@@ -313,14 +318,16 @@ gramma2/
 │   ├── background.js # Service worker (proxies requests to server)
 │   ├── popup.html    # Extension popup: toggles, server address, model list
 │   ├── popup.js
+│   ├── tokens.css    # Colour palette shared by the overlay and the popup
 │   └── styles.css
 ├── tests/            # Server unit tests + Playwright e2e tests
 │   ├── test_server.py
 │   ├── test_e2e.py
+│   ├── test_docs.py  # Guards the README against drifting from the code
 │   ├── conftest.py
 │   └── test_page.html
 ├── demo/             # Styled demo page used for the README screenshots
-├── tools/            # make_screenshots.py + its recorded corrections
+├── tools/            # make_screenshots.py, its recorded corrections, and the input lock
 └── requirements.txt
 ```
 
@@ -336,14 +343,16 @@ Content script -> Background service worker -> FastAPI server (:8555)
 
 - **Manifest V3 service worker** proxies requests to avoid CORS issues from the content script
 - **In-memory LRU cache** with SHA-256 keys (text + backend + model + prompt version) and 1-hour TTL
-- **Progressive review** splits long text into sentence-aligned blocks for incremental review
-- **Rich-text replacement** is intentionally conservative — blocks auto-apply on rich contenteditable to avoid formatting damage
+- **Long-text review** splits the input into sentence-aligned blocks and lists every suggestion at once; applying one shifts the offsets of the blocks after it, so they can be decided in any order
+- **Inline diff** is computed per word, so you see which words changed rather than two versions to compare; it is presentation only, and applying still uses the raw suggestion
+- **One palette** in `extension/tokens.css`, shared by the overlay and the settings popup, following the host page's light or dark scheme
+- **Rich-text replacement** is intentionally conservative — auto-apply is withheld on rich contenteditable to avoid formatting damage
 - **Startup validation** requires Ollama to be reachable; Codex is optional
 
 ## Supported Environment
 
 - **OS**: Linux (tested on Ubuntu)
-- **Python**: 3.13.7
+- **Python**: 3.13 or newer (CI runs 3.13, developed on 3.14)
 - **Browser**: Chrome / Chromium
 
 Other environments may work but are not tested.

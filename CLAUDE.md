@@ -4,7 +4,7 @@
 Gramma2 — an open-source browser writing assistant. Chrome extension (Manifest V3) + Python FastAPI server. User focuses a text input on any web page, clicks a floating icon, picks a model tab (any Ollama model they ticked in the popup, or Codex), and gets a corrected suggestion displayed in a popup for one-click replacement. Long text is reviewed progressively in sentence-aligned blocks.
 
 ## Environment Setup
-- Python 3.13.7
+- Python 3.13 or newer
 - Always use venv — never install packages into system Python:
   ```bash
   cd /path/to/gramma2
