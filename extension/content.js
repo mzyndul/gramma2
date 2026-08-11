@@ -2675,9 +2675,11 @@ function handleReadyBlock(blockIndex, suggestion) {
   const block = reviewBlocks[blockIndex];
   if (!block) return;
 
-  // Auto-ignore unchanged blocks
+  // Auto-ignore unchanged blocks. Flag why: the user never saw this one, so it
+  // must not be listed as though they had skipped it.
   if (block.originalText.trim() === suggestion.trim()) {
     block.status = "ignored";
+    block.unchanged = true;
   } else {
     block.status = "ready";
     block.suggestion = suggestion;
@@ -2721,6 +2723,10 @@ function renderReviewBody(original, suggestion) {
 
 function renderBlockRow(block) {
   const i = block.blockIndex;
+  // The model had nothing to say about this sentence. Listing it as "skipped"
+  // is indistinguishable from a decision the user made, which on a second pass
+  // over already-corrected text reads as leftover state.
+  if (block.unchanged) return "";
   if (block.status === "applied" || block.status === "ignored") {
     const label = block.status === "applied" ? "applied" : "skipped";
     return `<div class="gramma2-block-row gramma2-block-${block.status}" data-index="${i}">

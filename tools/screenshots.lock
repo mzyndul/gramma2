@@ -1,7 +1,7 @@
 {
   "inputs": {
     "demo/index.html": "a80d6e15512f66ff7bc352aa4316ec43e7f47b278013f83a01bf5ef6f13b3718",
-    "extension/content.js": "83b035e87755262fbb731f8da4f4b00c799fc2ee658364382e70df0f978780bf",
+    "extension/content.js": "31b486b0ad3c460c761e700474e0c17cad7b73a8399911d577fe2442d2b8b72f",
     "extension/popup.html": "3efdcf09b3cfa6068d2fc4eaca3f48cc8861fb0e11d43c8fee7ee7e26a771f34",
     "extension/popup.js": "95c140172846d6102c0e49f0d757114993de779cdd5a9a1c1774044d699d30a8",
     "extension/styles.css": "114a09ff1cfbfec07574239fceb845192df1c0bc1c52cac8a9881b98063c6eae",

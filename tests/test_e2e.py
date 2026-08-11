@@ -2627,3 +2627,26 @@ def test_whole_text_diff_respects_the_before_after_setting(
         )
     finally:
         _set_diff_view(browser_context, extension_id, True)
+
+
+def test_unchanged_sentences_are_not_listed_as_skipped(page, browser_context, extension_id):
+    """A sentence the model leaves alone must not look like a user decision.
+
+    On a second pass over already-corrected text most sentences come back
+    unchanged, and listing them as "skipped" reads as remembered state.
+    """
+    _set_diff_view(browser_context, extension_id, True)
+    page.fill("#test-textarea", (
+        "This sentence is perfect and needs no change at all. "
+        "Their going to the meeting tommorow afternoon with the whole team. "
+        "Me and him was reviewing the document since three hours already. "
+        "She have been working on this project since three years now."
+    ))
+    page.click("#test-textarea")
+    _click_icon_and_pick_local(page)
+    _wait_for_rows(page)
+    page.wait_for_timeout(1200)
+
+    expect(page.locator(".gramma2-block-ignored")).to_have_count(0)
+    assert "This sentence is perfect" not in page.locator(".gramma2-popup").inner_text()
+    expect(_actionable_rows(page)).to_have_count(3)
