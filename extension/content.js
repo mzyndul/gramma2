@@ -556,11 +556,15 @@ function diffTokens(original, suggestion) {
 }
 
 function renderDiffHtml(original, suggestion) {
-  return diffTokens(original, suggestion).map(op => {
+  const ops = diffTokens(original, suggestion);
+  return ops.map((op, i) => {
     const text = escapeHtml(op.text);
-    if (op.type === "del") return `<span class="gramma2-diff-del">${text}</span>`;
-    if (op.type === "ins") return `<span class="gramma2-diff-ins">${text}</span>`;
-    return text;
+    if (op.type === "equal") return text;
+    // A replaced word is a del run immediately followed by an ins run with no
+    // whitespace between them, which renders as "TheirThey're". Space the pair.
+    const glued = i > 0 && ops[i - 1].type !== "equal";
+    const cls = op.type === "del" ? "gramma2-diff-del" : "gramma2-diff-ins";
+    return `<span class="${cls}${glued ? " gramma2-diff-gap" : ""}">${text}</span>`;
   }).join("");
 }
 
@@ -2266,7 +2270,7 @@ function showCurrentReviewItem() {
   contentEl.innerHTML = `
     <div class="gramma2-review-header">
       <span class="gramma2-review-count">Fix ${currentNum} of ${totalChanged}</span>
-      <button class="gramma2-diff-toggle" title="${_diffView ? "Show before and after" : "Show changes inline"}">${_diffView ? "before/after" : "changes"}</button>
+      <button class="gramma2-diff-toggle" title="Switch how changes are shown"><span class="${_diffView ? "gramma2-seg-on" : ""}">changes</span><span class="${_diffView ? "" : "gramma2-seg-on"}">before/after</span></button>
     </div>
     ${renderReviewBody(item.original, item.suggestion)}
     <div class="gramma2-review-actions">
@@ -2774,13 +2778,13 @@ function showBlockList() {
     b.status === "queued" || b.status === "in_flight"
   ).length;
   const label = waiting > 0
-    ? `${pending} ready, ${waiting} still coming`
-    : `${pending} suggestion${pending === 1 ? "" : "s"}`;
+    ? `<b>${pending}</b> ready · ${waiting} on the way`
+    : `<b>${pending}</b> suggestion${pending === 1 ? "" : "s"}`;
 
   contentEl.innerHTML = `
     <div class="gramma2-review-header">
       <span class="gramma2-review-count">${label}</span>
-      <button class="gramma2-diff-toggle" title="${_diffView ? "Show before and after" : "Show changes inline"}">${_diffView ? "before/after" : "changes"}</button>
+      <button class="gramma2-diff-toggle" title="Switch how changes are shown"><span class="${_diffView ? "gramma2-seg-on" : ""}">changes</span><span class="${_diffView ? "" : "gramma2-seg-on"}">before/after</span></button>
     </div>
     <div class="gramma2-block-list">
       ${reviewBlocks.map(renderBlockRow).join("")}
@@ -2788,6 +2792,7 @@ function showBlockList() {
     <div class="gramma2-review-actions">
       <button class="gramma2-btn-primary gramma2-apply-all-remaining">Apply all</button>
       <button class="gramma2-btn-secondary gramma2-cancel-review">Cancel</button>
+      <span class="gramma2-review-remaining">${unresolved} left</span>
     </div>`;
 
   contentEl.querySelectorAll("button").forEach(btn => {

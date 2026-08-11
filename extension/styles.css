@@ -1,3 +1,59 @@
+/* ---------------------------------------------------------------------------
+   Gramma2 overlay UI.
+
+   Every colour comes from the token set below; nothing is declared per element.
+   The popup sits on pages it does not control, so it follows the host page's
+   colour scheme. The dark palette is not an inversion: the accent lifts to stay
+   legible on a dark ground and the deletion hue warms so it does not read as an
+   error state.
+   --------------------------------------------------------------------------- */
+
+:root {
+  --g2-surface: #ffffff;
+  --g2-sunk: #f5f8f6;
+  --g2-ink: #12181a;
+  --g2-ink-2: #5a6661;
+  --g2-ink-3: #8b978f;
+  --g2-line: #e6ebe8;
+  --g2-accent: #0b6e4f;
+  --g2-accent-soft: #e8f3ee;
+  --g2-on-accent: #ffffff;
+  --g2-deleted: #a6402f;
+  --g2-warning: #8a5a12;
+  --g2-warning-soft: #fdf6e7;
+  --g2-shadow:
+    0 1px 1px rgba(16, 24, 20, 0.04),
+    0 8px 24px -6px rgba(16, 24, 20, 0.16),
+    0 0 0 1px rgba(16, 24, 20, 0.06);
+  --g2-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --g2-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --g2-surface: #171b19;
+    --g2-sunk: #1e2321;
+    --g2-ink: #e9efec;
+    --g2-ink-2: #9daaa3;
+    --g2-ink-3: #75837c;
+    --g2-line: #2b332f;
+    --g2-accent: #56c79c;
+    --g2-accent-soft: #172b23;
+    --g2-on-accent: #08130e;
+    --g2-deleted: #e08c7c;
+    --g2-warning: #e0b25f;
+    --g2-warning-soft: #2a2418;
+    --g2-shadow:
+      0 1px 1px rgba(0, 0, 0, 0.3),
+      0 10px 30px -6px rgba(0, 0, 0, 0.55),
+      0 0 0 1px rgba(255, 255, 255, 0.07);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Floating icon
+   -------------------------------------------------------------------------- */
+
 .gramma2-icon {
   position: absolute;
   width: 32px;
@@ -37,26 +93,33 @@
   filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.34));
 }
 
+/* --------------------------------------------------------------------------
+   Popup shell
+   -------------------------------------------------------------------------- */
+
 .gramma2-popup {
   position: absolute;
   z-index: 2147483647;
-  background: white;
-  border-radius: 8px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
-  min-width: 280px;
+  background: var(--g2-surface);
+  color: var(--g2-ink);
+  border-radius: 12px;
+  box-shadow: var(--g2-shadow);
+  min-width: 300px;
   max-width: 500px;
   display: none;
-  font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: var(--g2-sans);
   font-size: 14px;
   overflow: hidden;
 }
 
 .gramma2-toolbar {
   display: flex;
-  border-bottom: 1px solid #eee;
-  background: #fafafa;
-  border-radius: 8px 8px 0 0;
+  align-items: stretch;
+  background: var(--g2-sunk);
+  border-bottom: 1px solid var(--g2-line);
+  border-radius: 12px 12px 0 0;
   cursor: grab;
+  padding-right: 4px;
   /* Many model tabs must scroll sideways rather than wrap onto a second row. */
   flex-wrap: nowrap;
   overflow-x: auto;
@@ -68,7 +131,7 @@
 }
 
 .gramma2-toolbar::-webkit-scrollbar-thumb {
-  background: #ccc;
+  background: var(--g2-line);
   border-radius: 2px;
 }
 
@@ -78,7 +141,7 @@
 
 .gramma2-drag-handle {
   flex: 0 0 auto;
-  width: 20px;
+  width: 18px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -87,30 +150,33 @@
   /* Stay reachable at the left edge once the tabs start scrolling. */
   position: sticky;
   left: 0;
-  background: #fafafa;
-  box-shadow: 6px 0 6px -4px rgba(0, 0, 0, 0.12);
+  background: var(--g2-sunk);
 }
 
 .gramma2-drag-handle::before {
   content: "";
   display: block;
-  width: 5px;
-  height: 15px;
-  background-image: radial-gradient(circle, #b6bec6 1px, transparent 1.5px);
+  width: 4px;
+  height: 14px;
+  background-image: radial-gradient(circle, var(--g2-ink-3) 0.9px, transparent 1.2px);
   background-size: 3px 4px;
+  opacity: 0.8;
 }
 
 .gramma2-drag-handle:active {
   cursor: grabbing;
 }
 
+/* Model names are identifiers, not words: mono keeps case and punctuation
+   legible and separates the engine from the user's prose. */
 .gramma2-tab {
-  padding: 8px 16px;
+  padding: 9px 11px 8px;
   cursor: pointer;
-  color: #666;
-  font-size: 13px;
-  font-weight: 500;
-  transition: background 0.15s ease, color 0.15s ease;
+  color: var(--g2-ink-2);
+  font-family: var(--g2-mono);
+  font-size: 12px;
+  letter-spacing: -0.01em;
+  transition: color 0.15s ease;
   border-bottom: 2px solid transparent;
   user-select: none;
   /* Never wrap or shrink: a long label scrolls the toolbar instead. */
@@ -122,25 +188,36 @@
 }
 
 .gramma2-tab:hover {
-  background: #f0f0f0;
-  color: #333;
+  color: var(--g2-ink);
 }
 
 .gramma2-tab-active {
-  color: #4CAF50;
-  border-bottom-color: #4CAF50;
-  background: white;
+  color: var(--g2-ink);
+  font-weight: 600;
+  border-bottom-color: var(--g2-accent);
 }
 
 .gramma2-tab-regen {
   margin-left: auto;
-  font-size: 15px;
-  padding: 8px 12px;
+  align-self: center;
+  font-family: var(--g2-sans);
+  font-size: 13px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  border-bottom: none;
   /* Stay reachable at the right edge once the tabs start scrolling. */
   position: sticky;
   right: 0;
-  background: #fafafa;
-  box-shadow: -6px 0 6px -4px rgba(0, 0, 0, 0.12);
+  background: var(--g2-sunk);
+}
+
+.gramma2-tab-regen:hover {
+  background: var(--g2-accent-soft);
+  color: var(--g2-accent);
 }
 
 .gramma2-hidden {
@@ -152,17 +229,23 @@
 }
 
 .gramma2-hint {
-  padding: 14px;
-  color: #bbb;
+  padding: 16px 14px;
+  color: var(--g2-ink-3);
   text-align: center;
   font-size: 13px;
 }
 
+/* --------------------------------------------------------------------------
+   Single suggestion
+   -------------------------------------------------------------------------- */
+
 .gramma2-suggestion {
-  padding: 10px 14px;
+  padding: 12px 14px;
   cursor: pointer;
-  border-bottom: 1px solid #eee;
-  color: #333;
+  border-bottom: 1px solid var(--g2-line);
+  color: var(--g2-ink);
+  font-size: 13.5px;
+  line-height: 1.6;
   transition: background 0.15s ease;
 }
 
@@ -171,24 +254,35 @@
 }
 
 .gramma2-suggestion:hover {
-  background: #f5f5f5;
+  background: var(--g2-sunk);
 }
 
 .gramma2-loading {
-  padding: 14px;
-  color: #999;
+  padding: 16px 14px;
+  color: var(--g2-ink-2);
   text-align: center;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 10px;
+  font-size: 13px;
 }
 
 .gramma2-spinner {
-  width: 18px;
-  height: 18px;
-  border: 2px solid #e0e0e0;
-  border-top-color: #4CAF50;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--g2-line);
+  border-top-color: var(--g2-accent);
+  border-radius: 50%;
+  animation: gramma2-spin 0.6s linear infinite;
+}
+
+.gramma2-spinner-sm {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--g2-line);
+  border-top-color: var(--g2-ink-3);
   border-radius: 50%;
   animation: gramma2-spin 0.6s linear infinite;
 }
@@ -197,19 +291,33 @@
   to { transform: rotate(360deg); }
 }
 
-.gramma2-error {
-  padding: 14px;
-  color: #e53935;
-  text-align: center;
+@media (prefers-reduced-motion: reduce) {
+  .gramma2-spinner,
+  .gramma2-spinner-sm {
+    animation-duration: 2.4s;
+  }
+  .gramma2-icon {
+    transition: none;
+  }
 }
 
-/* Rich text fallback */
+.gramma2-error {
+  padding: 16px 14px;
+  color: var(--g2-deleted);
+  text-align: center;
+  font-size: 13px;
+}
+
+/* --------------------------------------------------------------------------
+   Rich text fallback
+   -------------------------------------------------------------------------- */
+
 .gramma2-rich-warning {
-  padding: 8px 14px;
-  font-size: 11px;
-  color: #e67e22;
-  background: #fef9e7;
-  border-bottom: 1px solid #eee;
+  padding: 9px 14px;
+  font-size: 11.5px;
+  color: var(--g2-warning);
+  background: var(--g2-warning-soft);
+  border-bottom: 1px solid var(--g2-line);
 }
 
 .gramma2-rich-fallback {
@@ -218,197 +326,154 @@
 
 .gramma2-rich-fallback-title {
   font-weight: 600;
-  color: #333;
+  color: var(--g2-ink);
   margin-bottom: 4px;
 }
 
 .gramma2-rich-fallback-subtitle {
   font-size: 12px;
-  color: #999;
-  margin-bottom: 10px;
+  color: var(--g2-ink-2);
+  margin-bottom: 12px;
 }
 
-/* Batch summary */
+/* --------------------------------------------------------------------------
+   Batch summary
+   -------------------------------------------------------------------------- */
+
 .gramma2-summary {
   padding: 14px;
 }
 
 .gramma2-summary-title {
   font-weight: 600;
-  color: #333;
+  color: var(--g2-ink);
   margin-bottom: 4px;
 }
 
 .gramma2-summary-subtitle {
   font-size: 12px;
-  color: #999;
+  color: var(--g2-ink-2);
   margin-bottom: 12px;
 }
 
-/* Review header */
+/* --------------------------------------------------------------------------
+   Review header
+   -------------------------------------------------------------------------- */
+
 .gramma2-review-header {
-  padding: 10px 14px;
-  border-bottom: 1px solid #eee;
-  background: #fafafa;
-  /* Flex rather than the old float so the diff toggle can sit at the end. */
+  padding: 11px 12px 10px 14px;
+  border-bottom: 1px solid var(--g2-line);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 
 .gramma2-review-count {
-  font-size: 12px;
-  font-weight: 600;
-  color: #666;
-}
-
-/* Review sentence blocks */
-.gramma2-review-original {
-  padding: 10px 14px;
-  color: #999;
-  font-size: 13px;
-  border-bottom: 1px solid #eee;
-  background: #fdf2f2;
-}
-
-.gramma2-review-suggestion {
-  padding: 10px 14px;
-  color: #333;
-  font-size: 13px;
-  border-bottom: 1px solid #eee;
-  background: #f2fdf3;
-}
-
-/* Inline word diff — deletions struck through, insertions highlighted */
-.gramma2-review-diff {
-  padding: 10px 14px;
-  color: #333;
-  font-size: 13px;
-  line-height: 1.6;
-  border-bottom: 1px solid #eee;
-}
-
-.gramma2-diff-del {
-  color: #c0392b;
-  text-decoration: line-through;
-  text-decoration-thickness: 1px;
-}
-
-.gramma2-diff-ins {
-  background: #e9dcfb;
-  border-radius: 3px;
-  padding: 1px 2px;
-}
-
-.gramma2-diff-toggle {
-  border: 1px solid #ddd;
-  background: #fff;
-  border-radius: 4px;
-  padding: 2px 7px;
+  font-family: var(--g2-mono);
   font-size: 11px;
-  color: #666;
-  cursor: pointer;
-  font-family: inherit;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--g2-ink-2);
+  font-variant-numeric: tabular-nums;
 }
 
-.gramma2-diff-toggle:hover {
-  background: #f0f0f0;
-  color: #333;
-}
-
-/* Action buttons row */
-.gramma2-review-actions {
-  padding: 10px 14px;
-  display: flex;
-  gap: 8px;
-}
-
-.gramma2-btn-primary {
-  padding: 6px 14px;
-  background: #4CAF50;
-  color: white;
-  border: none;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.gramma2-btn-primary:hover {
-  background: #43a047;
-}
-
-.gramma2-btn-secondary {
-  padding: 6px 14px;
-  background: #f5f5f5;
-  color: #666;
-  border: 1px solid #ddd;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 13px;
-}
-
-.gramma2-btn-secondary:hover {
-  background: #eee;
-}
-
-/* Status messages */
-.gramma2-no-changes {
-  padding: 14px;
-  color: #999;
-  text-align: center;
-  font-size: 13px;
-}
-
-.gramma2-done {
-  padding: 14px;
-  color: #4CAF50;
-  text-align: center;
-  font-weight: 500;
-}
-
-/* Progressive long-text states */
-.gramma2-preparing {
-  padding: 14px;
-}
-
-.gramma2-preparing-subtitle {
-  font-size: 12px;
-  color: #999;
-  text-align: center;
-  margin-top: 6px;
+.gramma2-review-count b {
+  color: var(--g2-ink);
+  font-weight: 600;
 }
 
 .gramma2-review-ready {
   margin-left: auto;
-  font-size: 11px;
-  color: #999;
-  font-weight: 400;
+  font-family: var(--g2-mono);
+  font-size: 10.5px;
+  color: var(--g2-ink-3);
 }
 
-.gramma2-waiting {
-  padding: 14px;
+/* A real segmented control: it shows which view is active rather than naming
+   the one you are not looking at. */
+.gramma2-diff-toggle {
+  margin-left: auto;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--g2-sunk);
+  border: 1px solid var(--g2-line);
+  border-radius: 7px;
+  cursor: pointer;
+  font-family: var(--g2-mono);
 }
 
-.gramma2-waiting-progress {
-  font-size: 12px;
-  color: #999;
-  text-align: center;
-  margin-top: 6px;
+.gramma2-diff-toggle span {
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  padding: 3px 8px;
+  border-radius: 5px;
+  color: var(--g2-ink-2);
+  white-space: nowrap;
 }
 
-.gramma2-aggressive {
-  padding: 14px;
+.gramma2-diff-toggle span.gramma2-seg-on {
+  background: var(--g2-surface);
+  color: var(--g2-ink);
+  font-weight: 600;
 }
 
-.gramma2-aggressive-progress {
-  font-size: 12px;
-  color: #999;
-  text-align: center;
-  margin-top: 6px;
+.gramma2-diff-toggle:hover span:not(.gramma2-seg-on) {
+  color: var(--g2-ink);
 }
 
-/* Block list — every suggestion at once, decided in any order */
+/* --------------------------------------------------------------------------
+   Before/after presentation
+   -------------------------------------------------------------------------- */
+
+.gramma2-review-original {
+  padding: 10px 14px;
+  color: var(--g2-ink-3);
+  font-size: 13px;
+  border-bottom: 1px solid var(--g2-line);
+  text-decoration: line-through;
+}
+
+.gramma2-review-suggestion {
+  padding: 10px 14px;
+  color: var(--g2-ink);
+  font-size: 13.5px;
+  line-height: 1.6;
+  border-bottom: 1px solid var(--g2-line);
+}
+
+.gramma2-review-diff {
+  padding: 12px 14px;
+  color: var(--g2-ink);
+  font-size: 13.5px;
+  line-height: 1.6;
+  border-bottom: 1px solid var(--g2-line);
+}
+
+/* Inline word diff. Deletions recede; insertions carry the accent plus an
+   underline, so the change is never signalled by colour alone. */
+.gramma2-diff-del {
+  color: var(--g2-deleted);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  opacity: 0.85;
+}
+
+.gramma2-diff-ins {
+  color: var(--g2-accent);
+  font-weight: 600;
+  border-bottom: 1.5px solid var(--g2-accent-soft);
+}
+
+/* Only between runs that the diff emitted back to back. */
+.gramma2-diff-gap {
+  margin-left: 0.3em;
+}
+
+/* --------------------------------------------------------------------------
+   Block list — every suggestion at once, decided in any order
+   -------------------------------------------------------------------------- */
+
 .gramma2-block-list {
   max-height: 320px;
   overflow-y: auto;
@@ -418,11 +483,15 @@
 .gramma2-block-row {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 9px 14px;
-  border-bottom: 1px solid #f0f0f0;
-  font-size: 13px;
-  line-height: 1.55;
+  gap: 10px;
+  padding: 12px 12px 12px 14px;
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+/* Dividers sit between rows only, so the rules never cut across the card. */
+.gramma2-block-row + .gramma2-block-row {
+  box-shadow: inset 0 1px 0 var(--g2-line);
 }
 
 .gramma2-block-row:last-child {
@@ -437,45 +506,62 @@
 .gramma2-block-actions {
   flex: 0 0 auto;
   display: flex;
-  gap: 4px;
+  gap: 2px;
 }
 
 .gramma2-block-actions button {
-  width: 24px;
-  height: 24px;
-  border: 1px solid #ddd;
-  background: #fff;
-  border-radius: 4px;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  background: transparent;
+  border-radius: 7px;
   cursor: pointer;
   font-size: 13px;
   line-height: 1;
-  color: #666;
+  color: var(--g2-ink-3);
   padding: 0;
+  font-family: var(--g2-sans);
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
-.gramma2-block-apply:hover {
-  background: #4CAF50;
-  border-color: #4CAF50;
-  color: #fff;
+.gramma2-block-actions .gramma2-block-apply {
+  color: var(--g2-accent);
+  background: var(--g2-accent-soft);
 }
 
-.gramma2-block-ignore:hover,
-.gramma2-block-retry:hover {
-  background: #eee;
-  color: #333;
+.gramma2-block-actions .gramma2-block-apply:hover {
+  background: var(--g2-accent);
+  color: var(--g2-on-accent);
+}
+
+.gramma2-block-actions .gramma2-block-ignore:hover,
+.gramma2-block-actions .gramma2-block-retry:hover {
+  background: var(--g2-sunk);
+  color: var(--g2-ink);
+}
+
+.gramma2-block-actions button:focus-visible,
+.gramma2-diff-toggle:focus-visible,
+.gramma2-btn-primary:focus-visible,
+.gramma2-btn-secondary:focus-visible {
+  outline: 2px solid var(--g2-accent);
+  outline-offset: 2px;
 }
 
 .gramma2-block-state {
   flex: 0 0 auto;
-  font-size: 11px;
-  color: #aaa;
-  padding-top: 3px;
+  font-family: var(--g2-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: var(--g2-ink-3);
+  padding-top: 4px;
 }
 
+/* A decided row stays in place, greyed out, so you keep your bearings. */
 .gramma2-block-applied .gramma2-block-text,
 .gramma2-block-ignored .gramma2-block-text,
 .gramma2-block-pending .gramma2-block-text {
-  color: #aaa;
+  color: var(--g2-ink-3);
 }
 
 .gramma2-block-ignored .gramma2-block-text {
@@ -483,21 +569,108 @@
 }
 
 .gramma2-block-failed .gramma2-block-text {
-  color: #e53935;
+  color: var(--g2-deleted);
 }
 
 .gramma2-block-before {
-  color: #b0b0b0;
+  color: var(--g2-ink-3);
   text-decoration: line-through;
   margin-right: 6px;
 }
 
-.gramma2-spinner-sm {
-  display: inline-block;
-  width: 11px;
-  height: 11px;
-  border: 2px solid #e6e6e6;
-  border-top-color: #bbb;
-  border-radius: 50%;
-  animation: gramma2-spin 0.6s linear infinite;
+.gramma2-block-after {
+  color: var(--g2-ink);
+}
+
+/* --------------------------------------------------------------------------
+   Action row
+   -------------------------------------------------------------------------- */
+
+.gramma2-review-actions {
+  padding: 11px 12px 12px 14px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-top: 1px solid var(--g2-line);
+  background: var(--g2-sunk);
+}
+
+.gramma2-btn-primary {
+  padding: 7px 14px;
+  background: var(--g2-accent);
+  color: var(--g2-on-accent);
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: var(--g2-sans);
+}
+
+.gramma2-btn-primary:hover {
+  filter: brightness(1.08);
+}
+
+/* Quiet by design: two boxes side by side made the choice look even. */
+.gramma2-btn-secondary {
+  padding: 7px 10px;
+  background: transparent;
+  color: var(--g2-ink-2);
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 13px;
+  font-family: var(--g2-sans);
+}
+
+.gramma2-btn-secondary:hover {
+  background: var(--g2-line);
+  color: var(--g2-ink);
+}
+
+.gramma2-review-remaining {
+  margin-left: auto;
+  font-family: var(--g2-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.03em;
+  color: var(--g2-ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* --------------------------------------------------------------------------
+   Status messages
+   -------------------------------------------------------------------------- */
+
+.gramma2-no-changes {
+  padding: 16px 14px;
+  color: var(--g2-ink-2);
+  text-align: center;
+  font-size: 13px;
+}
+
+.gramma2-done {
+  padding: 16px 14px;
+  color: var(--g2-accent);
+  text-align: center;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.gramma2-preparing {
+  padding: 14px;
+}
+
+.gramma2-preparing-subtitle,
+.gramma2-waiting-progress,
+.gramma2-aggressive-progress {
+  font-family: var(--g2-mono);
+  font-size: 11px;
+  color: var(--g2-ink-3);
+  text-align: center;
+  padding-bottom: 12px;
+}
+
+.gramma2-waiting,
+.gramma2-aggressive {
+  padding: 14px 0 0;
 }

@@ -42,7 +42,7 @@ DEMO_MODELS = [
     {"name": "qwen3.5:9b", "label": "qwen3.5"},
 ]
 TAB_MODELS = ["granite4:tiny-h", "qwen3.5:9b"]
-VIEWPORT = {"width": 1000, "height": 900}
+VIEWPORT = {"width": 1180, "height": 900}
 
 
 class Corrections:
