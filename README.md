@@ -195,11 +195,25 @@ After first use, a regenerate button appears in the toolbar to re-run with the l
 
 ## Backends
 
-| Backend | Speed | Quality | Requires |
+| Backend | Speed per sentence | Quality | Requires |
 |---|---|---|---|
-| **Local** (Ollama) | ~2-3s | Good for grammar fixes | Ollama running locally |
-| **Codex** (CLI) | ~5-8s | Excellent | `codex` CLI installed + authenticated |
+| **Local** (Ollama) | 0.5-3s, depending on model size | Good for grammar fixes | Ollama running locally |
+| **Codex** (CLI) | ~13s | Excellent | `codex` CLI installed + authenticated |
 | **Fake** | Instant | N/A (`Fixed: ...` test stub) | Nothing (used in tests) |
+
+Local speed follows model size closely. Measured on one machine, on a loaded
+model, one sentence per request:
+
+| Model | Parameters | Time |
+|---|---|---|
+| `granite4:tiny-h` | 6.9B | 0.5s |
+| `hf.co/mitkox/FastContext-1.0-4B-RL-...` | 4B | 0.9s |
+| `qwen3.5:9b` | 9.7B | 2.4s |
+| `SpeakLeash/bielik-11b-v3.0-instruct` | 11.2B | 2.7s |
+
+Your numbers will differ with hardware. The first request after Ollama loads a
+model is slower, and long text is reviewed a block at a time, so the wait you
+notice is roughly one block rather than the whole passage.
 
 Codex requests are executed through the local `codex` CLI, not through direct API calls from Gramma2 itself. If Codex CLI is not installed, the server starts normally with a notice. Requests to the codex backend will return an error; pick an Ollama model instead.
 
