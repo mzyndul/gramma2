@@ -1,11 +1,11 @@
 {
   "inputs": {
-    "demo/index.html": "d1e6b7e7f3cde6aa0efef5af9a4149a9f281b166f98f4bb28d40a7acf7217a62",
+    "demo/index.html": "a80d6e15512f66ff7bc352aa4316ec43e7f47b278013f83a01bf5ef6f13b3718",
     "extension/content.js": "83b035e87755262fbb731f8da4f4b00c799fc2ee658364382e70df0f978780bf",
     "extension/popup.html": "3efdcf09b3cfa6068d2fc4eaca3f48cc8861fb0e11d43c8fee7ee7e26a771f34",
     "extension/popup.js": "95c140172846d6102c0e49f0d757114993de779cdd5a9a1c1774044d699d30a8",
     "extension/styles.css": "114a09ff1cfbfec07574239fceb845192df1c0bc1c52cac8a9881b98063c6eae",
     "tools/demo_corrections.json": "7022f9427372189727823d54d55b083347a9d830088e22755d81afbd6cf2e1f6",
-    "tools/make_screenshots.py": "a53bc9dad9e167e4e3f4f5906a0eb1ba5afb23e08953ed5e297dfeedb904ce23"
+    "tools/make_screenshots.py": "a5273ea45d4fce1a113ac643caab73d681916a80cee9c47b0099e798d0818845"
   }
 }

@@ -37,11 +37,14 @@ Select part of a larger text and only that part is sent and replaced.
 
 ![One selected sentence and its correction](assets/selection-replace.png)
 
-### Review sentence by sentence
+### Review a whole paragraph at once
 
-Longer text is split into sentence-aligned blocks you accept or skip one at a time.
+Longer text is split into sentence-aligned suggestions, all listed together.
+Accept or skip each one in whatever order you like, or apply the lot. Rows
+appear straight away and fill in as the model answers, so a slow model shows
+progress rather than a blank window.
 
-![Block-by-block review with ignore, apply and apply-all buttons](assets/progressive-review.png)
+![Four suggestions listed together, each showing its changes inline with accept and skip buttons](assets/progressive-review.png)
 
 ### Handle rich text safely
 
@@ -73,9 +76,11 @@ Gramma2 is an open-source Grammarly-style experiment with explicit review UX: yo
 
 - Floating Gramma2 icon on any focused text input, textarea, or contenteditable
 - One tab per Ollama model you select, plus an optional Codex CLI backend — your choice per request
+- Changes shown inline: deletions struck through, insertions highlighted, so you see what moved rather than two blocks of text to compare
 - Single-suggestion review: see the correction, click to apply
-- Progressive long-text review: long text split into blocks, reviewed one at a time
+- Long text listed in full: every sentence-aligned suggestion at once, accepted or skipped in any order
 - Selection mode: select a portion of text to review just that part
+- Follows the page's light or dark colour scheme
 - In-memory LRU cache with TTL (avoids re-calling the LLM for repeated text)
 - Works across iframes and frames
 - Playwright end-to-end tests with real Chrome extension loading
@@ -86,7 +91,7 @@ Gramma2 is an open-source Grammarly-style experiment with explicit review UX: yo
 
 - Standard `<input>` and `<textarea>` fields
 - Basic `contenteditable` elements
-- Long-text progressive review
+- Long-text review, all suggestions listed at once
 - Local Ollama models, selectable per request
 - Fake backend for tests and demos
 - Linux-based local development
@@ -110,9 +115,10 @@ Gramma2 is an open-source Grammarly-style experiment with explicit review UX: yo
 2. Clicking the icon shows a toolbar with one tab per Ollama model you ticked in the popup, plus **Codex** (via the `codex` CLI)
 3. The extension sends the text to a local Python server (`localhost:8555`) via the background service worker
 4. The server calls the chosen LLM backend and returns a corrected suggestion
-5. Click the suggestion to replace the original text
+5. Review the change — deletions struck through, insertions highlighted — and click to apply it
 
-For longer text, the extension automatically splits it into sentence-aligned blocks and reviews them progressively.
+For longer text the extension splits the input into sentence-aligned blocks and
+lists every suggestion together, so you can work through them in any order.
 
 ## Quick Start
 
@@ -166,14 +172,15 @@ This is an unpacked developer extension. It is not yet available on the Chrome W
 1. Focus any text input on any web page
 2. Click the floating Gramma2 icon
 3. Pick a model tab from the toolbar
-4. Click the suggestion to replace your text
+4. Click the suggestion to replace your text — or, for longer text, accept the
+   suggestions you want from the list
 
 After first use, a regenerate button appears in the toolbar to re-run with the last used model.
 
 ## Current UX Behavior
 
 - Plain `<input>` and `<textarea>` fields use the straightforward suggestion-and-apply flow.
-- Long text automatically switches into progressive review so changes can be approved block by block.
+- Long text switches to a list of every suggestion, each accepted or skipped independently.
 - Whole-field rich-text edits use a conservative fallback flow instead of silently flattening formatting.
 - Single-block rich selections try block-local replacement to keep surrounding structure intact.
 - Multi-block rich selections prefer safe fallback behavior over destructive auto-apply.

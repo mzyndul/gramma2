@@ -54,7 +54,10 @@ The real server must not be running on port 8555 when running tests.
 - **Startup validation**: Ollama must be reachable or server exits. Codex is checked but optional.
 - **Extension**: Manifest V3, unpacked developer mode, loaded via `chrome://extensions`
 - **CORS bypass**: Background service worker makes fetch to server (not content script directly)
-- **Review UX**: Single suggestion with explicit accept/reject. Progressive review for long text.
+- **Review UX**: Single suggestion with explicit accept/reject. Long text lists every sentence-aligned suggestion at once, accepted or skipped in any order — applying a block shifts the offsets of all later blocks, and an applied block is never read again, so order does not matter.
+- **Inline diff**: token-level LCS over words, whitespace runs and single punctuation marks. `computeMinimalEdit()` cannot be reused for display — it trims a common prefix and suffix and returns one contiguous region, so two separate word changes collapse into one span. Display is independent of applying, which still goes through `splitEditAtFormattingBoundaries()`.
+- **Styling**: `extension/styles.css` is token-driven and follows the host page via `prefers-color-scheme`. Add colours as tokens, never per element.
+- **Docs**: `tools/make_screenshots.py` regenerates every README image from `demo/index.html` and writes `tools/screenshots.lock`; `tests/test_docs.py` fails when the inputs have moved since. Use the `update-docs` skill after any user-visible change.
 - **Testing**: pytest-playwright with `launch_persistent_context` for Chrome extension loading
 
 ## Playwright + Chrome Extensions

@@ -203,6 +203,10 @@ def shot(page, name, *locators, pad=16):
     boxes = [b for b in boxes if b]
     if not boxes:
         raise RuntimeError(f"{name}: nothing to capture")
+    # bounding_box() is viewport-relative but a full_page clip is page-relative,
+    # so on a scrolled page the clip would land somewhere else entirely.
+    scroll = page.evaluate("() => ({x: window.scrollX, y: window.scrollY})")
+    boxes = [{**b, "x": b["x"] + scroll["x"], "y": b["y"] + scroll["y"]} for b in boxes]
     left = min(b["x"] for b in boxes) - pad
     top = min(b["y"] for b in boxes) - pad
     right = max(b["x"] + b["width"] for b in boxes) + pad
