@@ -160,6 +160,20 @@ _DEFAULT_MOCK_MODELS = [
 ]
 
 
+# Sentences whose corrections contain real deletions as well as insertions, so
+# the inline diff view can be tested on more than the generic "Fixed: " prefix.
+DIFF_CASES = {
+    "Their going to the meeting tommorow afternoon with the whole team.":
+        "They are going to the meeting tomorrow afternoon with the whole team.",
+    "Me and him was reviewing the document since three hours already.":
+        "He and I have been reviewing the document for three hours already.",
+    "The weathers is very good today so we doesnt need a umbrella.":
+        "The weather is very good today, so we do not need an umbrella.",
+    "She have been working on this project since three years now.":
+        "She has been working on this project for three years now.",
+}
+
+
 class _MockGrammarHandler(SimpleHTTPRequestHandler):
     # Sentences that the mock will return unchanged (for testing 0-change and partial-change)
     UNCHANGED_PREFIXES = ("This sentence is perfect",)
@@ -206,6 +220,13 @@ class _MockGrammarHandler(SimpleHTTPRequestHandler):
         """Generate a suggestion for the given text. Unchanged prefixes return text as-is."""
         if any(text.startswith(p) for p in self.UNCHANGED_PREFIXES):
             return text
+        # Blocks arrive with their surrounding whitespace, so match on the
+        # stripped text and hand the same whitespace back.
+        stripped = text.strip()
+        if stripped in DIFF_CASES:
+            lead = text[:len(text) - len(text.lstrip())]
+            trail = text[len(text.rstrip()):]
+            return lead + DIFF_CASES[stripped] + trail
         if text == "Start repeat bridge repeat old finish.":
             return "Rewrite repeat bridge repeat new finish."
         return f"Fixed: {text}"

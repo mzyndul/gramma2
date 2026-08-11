@@ -52,13 +52,16 @@ function detectPageContext() {
 }
 
 const MODEL_STORAGE_DEFAULTS = { enabledModels: [], cachedModels: [] };
+// Show block review as an inline word diff rather than before/after boxes.
+let _diffView = true;
 
 // Load toggles from storage at startup
 chrome.storage.local.get(
-  { debugEnabled: false, enabled: true, ...MODEL_STORAGE_DEFAULTS },
+  { debugEnabled: false, enabled: true, diffView: true, ...MODEL_STORAGE_DEFAULTS },
   (result) => {
     _debugEnabled = result.debugEnabled;
     _enabled = result.enabled;
+    _diffView = result.diffView;
     setModelTabs(buildModelTabs(result.enabledModels, result.cachedModels));
   }
 );
@@ -415,6 +418,85 @@ function computeMinimalEdit(original, replacement) {
     end: original.length - suffixLen,
     text: replacement.slice(prefixLen, replacement.length - suffixLen),
   };
+}
+
+// Words (with internal apostrophes), whitespace runs, and single punctuation
+// marks are separate tokens, so a changed comma shows up on its own.
+const DIFF_TOKEN_RE = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*|\s+|[^\s\p{L}\p{N}]/gu;
+
+function tokenizeForDiff(text) {
+  return text.match(DIFF_TOKEN_RE) || [];
+}
+
+function lcsTable(a, b) {
+  const table = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      table[i][j] = a[i] === b[j]
+        ? table[i + 1][j + 1] + 1
+        : Math.max(table[i + 1][j], table[i][j + 1]);
+    }
+  }
+  return table;
+}
+
+/**
+ * Word-level diff as a list of {type: "equal"|"del"|"ins", text} runs.
+ *
+ * computeMinimalEdit() cannot be reused here: it returns a single contiguous
+ * region, so two separate word changes in one sentence collapse into one span
+ * covering everything between them.
+ */
+function diffTokens(original, suggestion) {
+  const a = tokenizeForDiff(original);
+  const b = tokenizeForDiff(suggestion);
+
+  // Trim the common ends first — the LCS table is O(n*m), and after trimming
+  // the differing middle is usually a handful of tokens.
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let end = 0;
+  while (end < a.length - start && end < b.length - start &&
+         a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+
+  const midA = a.slice(start, a.length - end);
+  const midB = b.slice(start, b.length - end);
+
+  const ops = [];
+  const push = (type, text) => {
+    if (!text) return;
+    const last = ops[ops.length - 1];
+    if (last && last.type === type) last.text += text;
+    else ops.push({ type, text });
+  };
+
+  push("equal", a.slice(0, start).join(""));
+
+  const table = lcsTable(midA, midB);
+  let i = 0, j = 0;
+  while (i < midA.length && j < midB.length) {
+    if (midA[i] === midB[j]) {
+      push("equal", midA[i]); i++; j++;
+    } else if (table[i + 1][j] >= table[i][j + 1]) {
+      push("del", midA[i]); i++;
+    } else {
+      push("ins", midB[j]); j++;
+    }
+  }
+  push("del", midA.slice(i).join(""));
+  push("ins", midB.slice(j).join(""));
+  push("equal", a.slice(a.length - end).join(""));
+
+  return ops;
+}
+
+function renderDiffHtml(original, suggestion) {
+  return diffTokens(original, suggestion).map(op => {
+    const text = escapeHtml(op.text);
+    if (op.type === "del") return `<span class="gramma2-diff-del">${text}</span>`;
+    if (op.type === "ins") return `<span class="gramma2-diff-ins">${text}</span>`;
+    return text;
+  }).join("");
 }
 
 function buildInlineFormattingMap(block) {
@@ -2618,6 +2700,16 @@ function showPreparingLongTextState() {
     </div>`;
 }
 
+function renderReviewBody(original, suggestion) {
+  if (_diffView) {
+    // The plain texts stay reachable as attributes: the diff markup interleaves
+    // them, so neither can be read back off the rendered text alone.
+    return `<div class="gramma2-review-diff" data-original="${escapeHtml(original)}" data-suggestion="${escapeHtml(suggestion)}">${renderDiffHtml(original, suggestion)}</div>`;
+  }
+  return `<div class="gramma2-review-original">${escapeHtml(original)}</div>
+    <div class="gramma2-review-suggestion">${escapeHtml(suggestion)}</div>`;
+}
+
 function showCurrentReadyBlock() {
   const block = reviewBlocks[currentBlockIndex];
   if (!block || block.status !== "ready") return;
@@ -2632,9 +2724,9 @@ function showCurrentReadyBlock() {
     <div class="gramma2-review-header">
       <span class="gramma2-review-count">Fix block ${currentBlockIndex + 1} of ${totalBlocks}</span>
       <span class="gramma2-review-ready">${cachedLabel}</span>
+      <button class="gramma2-diff-toggle" title="${_diffView ? "Show before and after" : "Show changes inline"}">${_diffView ? "before/after" : "changes"}</button>
     </div>
-    <div class="gramma2-review-original">${escapeHtml(block.originalText)}</div>
-    <div class="gramma2-review-suggestion">${escapeHtml(block.suggestion)}</div>
+    ${renderReviewBody(block.originalText, block.suggestion)}
     <div class="gramma2-review-actions">
       <button class="gramma2-btn-secondary gramma2-ignore">Ignore</button>
       <button class="gramma2-btn-primary gramma2-apply">Apply</button>
@@ -2645,6 +2737,11 @@ function showCurrentReadyBlock() {
     btn.addEventListener("mousedown", (e) => e.preventDefault());
   });
 
+  contentEl.querySelector(".gramma2-diff-toggle").addEventListener("click", () => {
+    _diffView = !_diffView;
+    chrome.storage.local.set({ diffView: _diffView });
+    showCurrentReadyBlock();
+  });
   contentEl.querySelector(".gramma2-apply").addEventListener("click", () => applyCurrentBlock());
   contentEl.querySelector(".gramma2-ignore").addEventListener("click", () => ignoreCurrentBlock());
   contentEl.querySelector(".gramma2-apply-all-remaining").addEventListener("click", () => applyAllRemainingBlocks());

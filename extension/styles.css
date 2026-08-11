@@ -250,6 +250,10 @@
   padding: 10px 14px;
   border-bottom: 1px solid #eee;
   background: #fafafa;
+  /* Flex rather than the old float so the diff toggle can sit at the end. */
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .gramma2-review-count {
@@ -273,6 +277,43 @@
   font-size: 13px;
   border-bottom: 1px solid #eee;
   background: #f2fdf3;
+}
+
+/* Inline word diff — deletions struck through, insertions highlighted */
+.gramma2-review-diff {
+  padding: 10px 14px;
+  color: #333;
+  font-size: 13px;
+  line-height: 1.6;
+  border-bottom: 1px solid #eee;
+}
+
+.gramma2-diff-del {
+  color: #c0392b;
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
+.gramma2-diff-ins {
+  background: #e9dcfb;
+  border-radius: 3px;
+  padding: 1px 2px;
+}
+
+.gramma2-diff-toggle {
+  border: 1px solid #ddd;
+  background: #fff;
+  border-radius: 4px;
+  padding: 2px 7px;
+  font-size: 11px;
+  color: #666;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.gramma2-diff-toggle:hover {
+  background: #f0f0f0;
+  color: #333;
 }
 
 /* Action buttons row */
@@ -339,7 +380,7 @@
 }
 
 .gramma2-review-ready {
-  float: right;
+  margin-left: auto;
   font-size: 11px;
   color: #999;
   font-weight: 400;

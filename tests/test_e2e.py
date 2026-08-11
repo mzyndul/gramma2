@@ -24,6 +24,21 @@ def seed_local_model(browser_context, extension_id):
     })
 
 
+def _review_original(page):
+    """Original text of the block under review, in either presentation mode."""
+    diff = page.locator(".gramma2-review-diff")
+    if diff.count():
+        return diff.get_attribute("data-original")
+    return _review_original(page)
+
+
+def _review_suggestion(page):
+    diff = page.locator(".gramma2-review-diff")
+    if diff.count():
+        return diff.get_attribute("data-suggestion")
+    return _review_suggestion(page)
+
+
 def _click_icon_and_pick_local(page):
     """Click the G icon, then pick the seeded local model tab from the toolbar."""
     page.locator(".gramma2-icon").click()
@@ -298,8 +313,8 @@ def test_long_text_shows_progressive_review(page):
     review_count = page.locator(".gramma2-review-count")
     expect(review_count).to_be_visible(timeout=5000)
     expect(review_count).to_contain_text("Fix block")
-    expect(page.locator(".gramma2-review-original")).to_be_visible()
-    expect(page.locator(".gramma2-review-suggestion")).to_be_visible()
+    # Block review defaults to the inline diff presentation.
+    expect(page.locator(".gramma2-review-diff")).to_be_visible()
 
 
 def test_apply_all_remaining_replaces_text(page):
@@ -322,7 +337,7 @@ def test_review_apply_changes_current_block(page):
     _click_icon_and_pick_local(page)
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
 
-    original = page.locator(".gramma2-review-original").inner_text()
+    original = _review_original(page)
     page.locator(".gramma2-apply").click()
 
     # Text should contain the fixed block
@@ -341,7 +356,7 @@ def test_review_ignore_skips_current_block(page):
     _click_icon_and_pick_local(page)
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
 
-    original_block = page.locator(".gramma2-review-original").inner_text()
+    original_block = _review_original(page)
     text_before = page.input_value("#test-textarea")
     page.locator(".gramma2-ignore").click()
 
@@ -424,7 +439,7 @@ def test_progressive_apply_block_changes_text(page):
     _click_icon_and_pick_local(page)
 
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
-    original_block = page.locator(".gramma2-review-original").inner_text()
+    original_block = _review_original(page)
     page.locator(".gramma2-apply").click()
 
     # Text should contain the fixed block
@@ -443,7 +458,7 @@ def test_progressive_ignore_block_keeps_text(page):
     _click_icon_and_pick_local(page)
 
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
-    original_block = page.locator(".gramma2-review-original").inner_text()
+    original_block = _review_original(page)
     text_before = page.input_value("#test-textarea")
 
     page.locator(".gramma2-ignore").click()
@@ -482,7 +497,7 @@ def test_progressive_block_offsets_after_apply(page):
 
     # Apply second block
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=2000)
-    second_original = page.locator(".gramma2-review-original").inner_text()
+    second_original = _review_original(page)
     page.locator(".gramma2-apply").click()
 
     # Both fixes should be in the text
@@ -1075,12 +1090,12 @@ def test_rich_long_apply_then_apply_preserves_formatting(page):
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
 
     # Apply first block
-    first_original = page.locator(".gramma2-review-original").inner_text()
+    first_original = _review_original(page)
     page.locator(".gramma2-apply").click()
 
     # Apply second block (may need longer for progressive to process next block)
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
-    second_original = page.locator(".gramma2-review-original").inner_text()
+    second_original = _review_original(page)
     page.locator(".gramma2-apply").click()
 
     new_text = page.inner_text(f"#{el_id}")
@@ -1282,7 +1297,7 @@ def test_slack_like_apply_in_list_preserves_list(page):
 
     # Click through until we find a block that's inside a list item
     for _ in range(20):
-        original = page.locator(".gramma2-review-original").inner_text()
+        original = _review_original(page)
         # Check if current block is from a list (contains typical list content)
         if any(kw in original for kw in ["source files", "errors", "function", "Faster onboarding", "Searchable output"]):
             page.locator(".gramma2-apply").click()
@@ -1329,12 +1344,12 @@ def test_slack_like_apply_two_blocks_in_different_paragraphs(page):
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
 
     # Apply first block
-    first_original = page.locator(".gramma2-review-original").inner_text()
+    first_original = _review_original(page)
     page.locator(".gramma2-apply").click()
 
     # Apply second block
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
-    second_original = page.locator(".gramma2-review-original").inner_text()
+    second_original = _review_original(page)
     page.locator(".gramma2-apply").click()
 
     text = page.inner_text(f"#{SLACK_EDITOR_ID}")
@@ -2427,3 +2442,98 @@ def test_dragging_from_a_tab_does_not_move_the_popup(page):
 
     after = popup.bounding_box()
     assert abs(after["x"] - before["x"]) < 5, f"popup moved from a tab drag: {before} -> {after}"
+
+
+# ---------------------------------------------------------------------------
+# Inline word diff in block review
+# ---------------------------------------------------------------------------
+
+DIFF_TEXT = (
+    "Their going to the meeting tommorow afternoon with the whole team. "
+    "Me and him was reviewing the document since three hours already. "
+    "The weathers is very good today so we doesnt need a umbrella. "
+    "She have been working on this project since three years now."
+)
+
+
+def _open_block_review_with_diff_text(page):
+    """Fill the textarea with text the mock rewrites, and reach block review."""
+    page.fill("#test-textarea", DIFF_TEXT)
+    page.click("#test-textarea")
+    _click_icon_and_pick_local(page)
+    expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=15000)
+
+
+def _set_diff_view(browser_context, extension_id, enabled):
+    """chrome.storage is only reachable from an extension page, not the test page."""
+    set_model_storage(browser_context, extension_id, {"diffView": enabled})
+
+
+def test_block_review_shows_an_inline_diff_by_default(page, browser_context, extension_id):
+    _set_diff_view(browser_context, extension_id, True)
+    _open_block_review_with_diff_text(page)
+
+    diff = page.locator(".gramma2-review-diff")
+    expect(diff).to_be_visible(timeout=5000)
+    # Before/after boxes give way to the single diff line.
+    expect(page.locator(".gramma2-review-original")).to_have_count(0)
+    expect(page.locator(".gramma2-review-suggestion")).to_have_count(0)
+
+
+def test_diff_marks_both_deletions_and_insertions(page, browser_context, extension_id):
+    _set_diff_view(browser_context, extension_id, True)
+    _open_block_review_with_diff_text(page)
+    expect(page.locator(".gramma2-review-diff")).to_be_visible(timeout=5000)
+
+    deleted = page.locator(".gramma2-diff-del")
+    inserted = page.locator(".gramma2-diff-ins")
+    expect(deleted.first).to_be_visible(timeout=5000)
+    expect(inserted.first).to_be_visible(timeout=5000)
+    # "Their" is replaced by "They are" in the first block.
+    assert "Their" in deleted.first.inner_text()
+    assert "They" in inserted.first.inner_text()
+
+
+def test_unchanged_words_are_not_marked(page, browser_context, extension_id):
+    """Only the changed words carry markup — the rest stays plain."""
+    _set_diff_view(browser_context, extension_id, True)
+    _open_block_review_with_diff_text(page)
+    diff = page.locator(".gramma2-review-diff")
+    expect(diff).to_be_visible(timeout=5000)
+
+    marked = page.evaluate(
+        """() => [...document.querySelectorAll(
+             '.gramma2-diff-del, .gramma2-diff-ins')].map(e => e.textContent).join('')"""
+    )
+    assert "afternoon" not in marked, f"unchanged word was marked: {marked}"
+    assert "team" not in marked, f"unchanged word was marked: {marked}"
+
+
+def test_diff_toggle_switches_to_before_and_after(page, browser_context, extension_id):
+    _set_diff_view(browser_context, extension_id, True)
+    _open_block_review_with_diff_text(page)
+    expect(page.locator(".gramma2-review-diff")).to_be_visible(timeout=5000)
+
+    page.locator(".gramma2-diff-toggle").click()
+    expect(page.locator(".gramma2-review-original")).to_be_visible(timeout=2000)
+    expect(page.locator(".gramma2-review-suggestion")).to_be_visible(timeout=2000)
+    expect(page.locator(".gramma2-review-diff")).to_have_count(0)
+
+    page.locator(".gramma2-diff-toggle").click()
+    expect(page.locator(".gramma2-review-diff")).to_be_visible(timeout=2000)
+
+
+def test_diff_toggle_choice_persists(page, browser_context, extension_id):
+    _set_diff_view(browser_context, extension_id, True)
+    _open_block_review_with_diff_text(page)
+    expect(page.locator(".gramma2-review-diff")).to_be_visible(timeout=5000)
+    page.locator(".gramma2-diff-toggle").click()
+    expect(page.locator(".gramma2-review-original")).to_be_visible(timeout=2000)
+
+    popup = _open_popup(browser_context, extension_id)
+    stored = popup.evaluate(
+        "() => new Promise(r => chrome.storage.local.get({diffView: true}, v => r(v.diffView)))"
+    )
+    popup.close()
+    assert stored is False, "toggle choice was not persisted"
+    _set_diff_view(browser_context, extension_id, True)
