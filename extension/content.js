@@ -36,6 +36,10 @@ let _enabled = true;
 // Ollama models the user ticked in the popup, as [{name, label}]. Kept in sync
 // from storage so buildToolbar() can stay synchronous.
 let _modelTabs = [];
+// Text most recently sent for improvement, so a suggestion can be diffed
+// against it. The field is not modified until the user applies, so this stays
+// accurate for as long as the popup is open.
+let lastRequestOriginal = "";
 
 const WHOLE_TEXT_MAX_CHARS = 300;
 const WHOLE_TEXT_MAX_SENTENCES = 3;
@@ -136,6 +140,11 @@ chrome.storage.onChanged.addListener((changes, area) => {
       hidePopup();
       currentElement = null;
     }
+  }
+  if (changes.diffView) {
+    // Without this, toggling in one tab leaves every other open tab — and any
+    // page loaded before the change — rendering the old presentation.
+    _diffView = changes.diffView.newValue;
   }
   if (changes.enabledModels || changes.cachedModels) {
     storageGet(MODEL_STORAGE_DEFAULTS, (result) => {
@@ -1768,6 +1777,7 @@ function generateWithBackend(target) {
     text,
   });
 
+  lastRequestOriginal = text;
   activeRequestMode = "whole";
   const requestId = ++pendingRequestId;
   const debugRequestId = createDebugRequestId();
@@ -1822,6 +1832,7 @@ function generateWithBackendRichSelection(target, entries) {
     })),
   });
 
+  lastRequestOriginal = text;
   activeRequestMode = "whole";
   const requestId = ++pendingRequestId;
   const debugRequestId = createDebugRequestId();
@@ -1870,8 +1881,8 @@ function showRichSelectionSuggestions(suggestions, entries, format) {
     if (isHtml) {
       return `<div class="gramma2-suggestion gramma2-suggestion-html" data-index="${i}">${s}</div>`;
     }
-    return `<div class="gramma2-suggestion" data-index="${i}">
-       ${escapeHtml(s)}
+    return `<div class="gramma2-suggestion" data-index="${i}" data-suggestion="${escapeHtml(s)}">
+       ${renderSuggestionBody(lastRequestOriginal, s)}
      </div>`;
   }).join("");
 
@@ -1947,6 +1958,13 @@ function applyHtmlToContentEditable(el, html) {
   return true;
 }
 
+function renderSuggestionBody(original, suggestion) {
+  if (_diffView && original && original.trim() !== suggestion.trim()) {
+    return renderDiffHtml(original, suggestion);
+  }
+  return escapeHtml(suggestion);
+}
+
 function showSuggestions(suggestions, format) {
   const isRich = popupTarget && !isPlainTextSurface(popupTarget);
   const isSelection = !!selectionRange;
@@ -1964,8 +1982,8 @@ function showSuggestions(suggestions, format) {
     if (isHtml) {
       return `<div class="gramma2-suggestion gramma2-suggestion-html" data-index="${i}">${s}</div>`;
     }
-    return `<div class="gramma2-suggestion" data-index="${i}">
-       ${escapeHtml(s)}
+    return `<div class="gramma2-suggestion" data-index="${i}" data-suggestion="${escapeHtml(s)}">
+       ${renderSuggestionBody(lastRequestOriginal, s)}
      </div>`;
   }).join("");
 
@@ -2063,7 +2081,7 @@ function showRichTextFallback(suggestion) {
     <div class="gramma2-rich-fallback">
       <div class="gramma2-rich-fallback-title">Rich text detected</div>
       <div class="gramma2-rich-fallback-subtitle">${escapeHtml(subtitle)}</div>
-      <div class="gramma2-review-suggestion">${escapeHtml(suggestion)}</div>
+      <div class="gramma2-review-suggestion">${renderSuggestionBody(lastRequestOriginal, suggestion)}</div>
       <div class="gramma2-review-actions">
         <button class="gramma2-btn-primary gramma2-copy-suggestion">Copy to clipboard</button>
         <button class="gramma2-btn-secondary gramma2-apply-plain">${escapeHtml(applyLabel)}</button>
@@ -2248,9 +2266,9 @@ function showCurrentReviewItem() {
   contentEl.innerHTML = `
     <div class="gramma2-review-header">
       <span class="gramma2-review-count">Fix ${currentNum} of ${totalChanged}</span>
+      <button class="gramma2-diff-toggle" title="${_diffView ? "Show before and after" : "Show changes inline"}">${_diffView ? "before/after" : "changes"}</button>
     </div>
-    <div class="gramma2-review-original">${escapeHtml(item.original)}</div>
-    <div class="gramma2-review-suggestion">${escapeHtml(item.suggestion)}</div>
+    ${renderReviewBody(item.original, item.suggestion)}
     <div class="gramma2-review-actions">
       <button class="gramma2-btn-secondary gramma2-ignore">Ignore</button>
       <button class="gramma2-btn-primary gramma2-apply">Apply</button>
@@ -2261,6 +2279,7 @@ function showCurrentReviewItem() {
     btn.addEventListener("mousedown", (e) => e.preventDefault());
   });
 
+  wireDiffToggle(showCurrentReviewItem);
   contentEl.querySelector(".gramma2-apply").addEventListener("click", () => {
     applyCurrentReviewItem();
   });
@@ -2762,6 +2781,16 @@ function showPreparingLongTextState() {
     </div>`;
 }
 
+function wireDiffToggle(rerender) {
+  const toggle = contentEl.querySelector(".gramma2-diff-toggle");
+  if (!toggle) return;
+  toggle.addEventListener("click", () => {
+    _diffView = !_diffView;
+    storageSet({ diffView: _diffView });
+    rerender();
+  });
+}
+
 function renderReviewBody(original, suggestion) {
   if (_diffView) {
     // The plain texts stay reachable as attributes: the diff markup interleaves
@@ -2799,11 +2828,7 @@ function showCurrentReadyBlock() {
     btn.addEventListener("mousedown", (e) => e.preventDefault());
   });
 
-  contentEl.querySelector(".gramma2-diff-toggle").addEventListener("click", () => {
-    _diffView = !_diffView;
-    storageSet({ diffView: _diffView });
-    showCurrentReadyBlock();
-  });
+  wireDiffToggle(showCurrentReadyBlock);
   contentEl.querySelector(".gramma2-apply").addEventListener("click", () => applyCurrentBlock());
   contentEl.querySelector(".gramma2-ignore").addEventListener("click", () => ignoreCurrentBlock());
   contentEl.querySelector(".gramma2-apply-all-remaining").addEventListener("click", () => applyAllRemainingBlocks());

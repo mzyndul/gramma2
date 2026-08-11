@@ -2537,3 +2537,54 @@ def test_diff_toggle_choice_persists(page, browser_context, extension_id):
     popup.close()
     assert stored is False, "toggle choice was not persisted"
     _set_diff_view(browser_context, extension_id, True)
+
+
+def test_whole_text_suggestion_is_shown_as_a_diff(page, browser_context, extension_id):
+    """The short-text flow shows the same inline diff as block review."""
+    _set_diff_view(browser_context, extension_id, True)
+    page.fill("#test-input", "Their going to the meeting tommorow afternoon with the whole team.")
+    page.click("#test-input")
+    _click_icon_and_pick_local(page)
+
+    suggestion = page.locator(".gramma2-suggestion").first
+    expect(suggestion).to_be_visible(timeout=15000)
+    expect(suggestion.locator(".gramma2-diff-del").first).to_be_visible(timeout=5000)
+    expect(suggestion.locator(".gramma2-diff-ins").first).to_be_visible(timeout=5000)
+
+
+def test_whole_text_suggestion_keeps_the_plain_text_for_applying(
+    page, browser_context, extension_id
+):
+    """The diff markup is presentation only — applying must use the raw text."""
+    _set_diff_view(browser_context, extension_id, True)
+    page.fill("#test-input", "Their going to the meeting tommorow afternoon with the whole team.")
+    page.click("#test-input")
+    _click_icon_and_pick_local(page)
+
+    suggestion = page.locator(".gramma2-suggestion").first
+    expect(suggestion).to_be_visible(timeout=15000)
+    suggestion.click()
+
+    expect(page.locator("#test-input")).to_have_value(
+        "They are going to the meeting tomorrow afternoon with the whole team.",
+        timeout=5000,
+    )
+
+
+def test_whole_text_diff_respects_the_before_after_setting(
+    page, browser_context, extension_id
+):
+    _set_diff_view(browser_context, extension_id, False)
+    try:
+        page.fill("#test-input", "Their going to the meeting tommorow afternoon with the whole team.")
+        page.click("#test-input")
+        _click_icon_and_pick_local(page)
+
+        suggestion = page.locator(".gramma2-suggestion").first
+        expect(suggestion).to_be_visible(timeout=15000)
+        expect(page.locator(".gramma2-diff-del")).to_have_count(0)
+        assert suggestion.inner_text().strip() == (
+            "They are going to the meeting tomorrow afternoon with the whole team."
+        )
+    finally:
+        _set_diff_view(browser_context, extension_id, True)
