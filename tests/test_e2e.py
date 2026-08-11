@@ -2377,3 +2377,53 @@ def test_toolbar_is_codex_only_when_no_model_is_selected(
     tabs = page.locator(".gramma2-tab:not(.gramma2-tab-regen)")
     expect(tabs).to_have_count(1)
     assert tabs.nth(0).inner_text() == "Codex"
+
+
+# ---------------------------------------------------------------------------
+# Dragging the suggestion popup
+# ---------------------------------------------------------------------------
+
+def test_toolbar_has_a_drag_handle(page):
+    """Tabs fill the toolbar, so a dedicated grab area has to exist."""
+    page.click("#test-input")
+    page.locator(".gramma2-icon").click()
+    expect(page.locator(".gramma2-popup")).to_be_visible(timeout=2000)
+    expect(page.locator(".gramma2-drag-handle")).to_be_visible(timeout=2000)
+
+
+def test_popup_moves_when_dragged_by_the_handle(page):
+    page.click("#test-input")
+    page.locator(".gramma2-icon").click()
+    popup = page.locator(".gramma2-popup")
+    expect(popup).to_be_visible(timeout=2000)
+    before = popup.bounding_box()
+
+    handle = page.locator(".gramma2-drag-handle")
+    box = handle.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(box["x"] + 140, box["y"] + 90, steps=10)
+    page.mouse.up()
+
+    after = popup.bounding_box()
+    assert after["x"] > before["x"] + 60, f"popup did not move right: {before} -> {after}"
+    assert after["y"] > before["y"] + 40, f"popup did not move down: {before} -> {after}"
+
+
+def test_dragging_from_a_tab_does_not_move_the_popup(page):
+    """Dragging must not start on a tab — that gesture is a model click."""
+    page.click("#test-input")
+    page.locator(".gramma2-icon").click()
+    popup = page.locator(".gramma2-popup")
+    expect(popup).to_be_visible(timeout=2000)
+    before = popup.bounding_box()
+
+    tab = page.locator(".gramma2-tab:not(.gramma2-tab-regen)", has_text="Codex")
+    box = tab.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(box["x"] + 140, box["y"] + 90, steps=10)
+    page.mouse.up()
+
+    after = popup.bounding_box()
+    assert abs(after["x"] - before["x"]) < 5, f"popup moved from a tab drag: {before} -> {after}"

@@ -76,6 +76,34 @@
   cursor: grabbing;
 }
 
+.gramma2-drag-handle {
+  flex: 0 0 auto;
+  width: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  user-select: none;
+  /* Stay reachable at the left edge once the tabs start scrolling. */
+  position: sticky;
+  left: 0;
+  background: #fafafa;
+  box-shadow: 6px 0 6px -4px rgba(0, 0, 0, 0.12);
+}
+
+.gramma2-drag-handle::before {
+  content: "";
+  display: block;
+  width: 5px;
+  height: 15px;
+  background-image: radial-gradient(circle, #b6bec6 1px, transparent 1.5px);
+  background-size: 3px 4px;
+}
+
+.gramma2-drag-handle:active {
+  cursor: grabbing;
+}
+
 .gramma2-tab {
   padding: 8px 16px;
   cursor: pointer;

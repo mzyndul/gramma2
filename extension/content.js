@@ -1155,7 +1155,10 @@ function buildToolbar() {
     } title="${escapeHtml(t.model || t.label)}">${escapeHtml(t.label)}</div>
   `).join("");
 
+  // The tabs fill the toolbar, and dragging deliberately ignores mousedown on a
+  // tab, so without this handle there is nothing left to grab the popup by.
   toolbarEl.innerHTML = `
+    <div class="gramma2-drag-handle" title="Drag to move"></div>
     ${tabsHtml}
     <div class="gramma2-tab gramma2-tab-regen${lastTarget ? "" : " gramma2-hidden"}" data-backend="${escapeHtml(regenTarget.backend)}"${
       regenTarget.model ? ` data-model="${escapeHtml(regenTarget.model)}"` : ""
