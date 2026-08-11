@@ -2566,7 +2566,7 @@ function startProgressiveReview(target, segments) {
   // Listen for user edits to detect staleness
   popupTarget.addEventListener("input", onProgressiveTargetInput);
 
-  showPreparingLongTextState();
+  showBlockList();
   scheduleMoreBlocks();
 }
 
@@ -2598,17 +2598,6 @@ function getQueueDepth(backend) {
   return QUEUE_DEPTH[backend] || 3;
 }
 
-function getResolvedThrough() {
-  let resolved = -1;
-  for (let i = 0; i < reviewBlocks.length; i++) {
-    if (reviewBlocks[i].status === "applied" || reviewBlocks[i].status === "ignored") {
-      resolved = i;
-    } else {
-      break;
-    }
-  }
-  return resolved;
-}
 
 function scheduleMoreBlocks() {
   if (aggressiveApplyAll) {
@@ -2618,25 +2607,14 @@ function scheduleMoreBlocks() {
     return;
   }
 
-  const resolvedThrough = getResolvedThrough();
-  const maxAhead = getQueueDepth(progressiveTarget.backend);
-
-  const aheadCount = reviewBlocks.filter(b =>
-    b.blockIndex > resolvedThrough &&
-    b.blockIndex <= resolvedThrough + maxAhead &&
-    (b.status === "ready" || b.status === "in_flight")
-  ).length;
-
-  let available = maxAhead - aheadCount;
-  if (available <= 0) return;
+  const maxInFlight = getQueueDepth(progressiveTarget.backend);
+  let inFlight = reviewBlocks.filter(b => b.status === "in_flight").length;
 
   for (const block of reviewBlocks) {
-    if (available <= 0) break;
-    if (block.blockIndex <= resolvedThrough) continue;
-    if (block.blockIndex > resolvedThrough + maxAhead) break;
+    if (inFlight >= maxInFlight) break;
     if (block.status !== "queued") continue;
     dispatchBlock(block);
-    available--;
+    inFlight++;
   }
 }
 
@@ -2681,9 +2659,7 @@ function dispatchBlock(block) {
       } else {
         block.status = "failed";
         console.warn(`[gramma2] block ${block.blockIndex} failed`);
-        if (block.blockIndex === currentBlockIndex) {
-          showBlockError(block);
-        }
+        showBlockList();
       }
       scheduleMoreBlocks();
 
@@ -2713,73 +2689,11 @@ function handleReadyBlock(blockIndex, suggestion) {
     return;
   }
 
-  // If in preparing state, try to show first reviewable block
-  if (contentEl.querySelector(".gramma2-preparing")) {
-    skipToNextReviewableBlock();
-    return;
-  }
-
-  // If user is waiting for the current block
-  if (contentEl.querySelector(".gramma2-waiting")) {
-    if (blockIndex === currentBlockIndex) {
-      if (block.status === "ready") {
-        showCurrentReadyBlock();
-      } else {
-        // Auto-ignored, advance
-        moveToNextBlock();
-      }
-    } else {
-      // Update the waiting progress display
-      showWaitingState();
-    }
-    return;
-  }
-
-  // Update the cached-ahead label if user is reviewing a block
-  const readyLabel = contentEl.querySelector(".gramma2-review-ready");
-  if (readyLabel) {
-    const cachedAhead = reviewBlocks.filter(b =>
-      b.blockIndex > currentBlockIndex && b.status === "ready"
-    ).length;
-    readyLabel.textContent = cachedAhead > 0 ? `${cachedAhead} next ready` : "prefetching...";
-  }
+  scheduleMoreBlocks();
+  showBlockList();
 }
 
-function skipToNextReviewableBlock() {
-  while (currentBlockIndex < reviewBlocks.length) {
-    const block = reviewBlocks[currentBlockIndex];
-    if (block.status === "ready") {
-      showCurrentReadyBlock();
-      return;
-    }
-    if (block.status === "ignored" || block.status === "applied") {
-      currentBlockIndex++;
-      continue;
-    }
-    // queued or in_flight — wait
-    showWaitingState();
-    return;
-  }
-  // All blocks processed — check if any had user-visible changes
-  const anyReviewed = reviewBlocks.some(b => b.suggestion !== null);
-  if (anyReviewed) {
-    showReviewDone();
-  } else {
-    contentEl.innerHTML = '<div class="gramma2-no-changes">No changes suggested</div>';
-  }
-}
 
-function showPreparingLongTextState() {
-  const totalBlocks = reviewBlocks.length;
-  contentEl.innerHTML = `
-    <div class="gramma2-preparing">
-      <div class="gramma2-loading">
-        <div class="gramma2-spinner"></div>
-        <span>Preparing fixes...</span>
-      </div>
-      <div class="gramma2-preparing-subtitle">Analyzing long text in parts (${totalBlocks} blocks)</div>
-    </div>`;
-}
 
 function wireDiffToggle(rerender) {
   const toggle = contentEl.querySelector(".gramma2-diff-toggle");
@@ -2801,86 +2715,125 @@ function renderReviewBody(original, suggestion) {
     <div class="gramma2-review-suggestion">${escapeHtml(suggestion)}</div>`;
 }
 
-function showCurrentReadyBlock() {
-  const block = reviewBlocks[currentBlockIndex];
-  if (!block || block.status !== "ready") return;
+function renderBlockRow(block) {
+  const i = block.blockIndex;
+  if (block.status === "applied" || block.status === "ignored") {
+    const label = block.status === "applied" ? "applied" : "skipped";
+    return `<div class="gramma2-block-row gramma2-block-${block.status}" data-index="${i}">
+      <div class="gramma2-block-text">${escapeHtml(block.suggestion || block.originalText)}</div>
+      <div class="gramma2-block-state">${label}</div>
+    </div>`;
+  }
+  if (block.status === "failed") {
+    return `<div class="gramma2-block-row gramma2-block-failed" data-index="${i}">
+      <div class="gramma2-block-text">${escapeHtml(block.originalText)}</div>
+      <div class="gramma2-block-actions">
+        <button class="gramma2-block-retry" title="Retry">&#x21BB;</button>
+        <button class="gramma2-block-ignore" title="Skip">&#x2715;</button>
+      </div>
+    </div>`;
+  }
+  if (block.status !== "ready") {
+    return `<div class="gramma2-block-row gramma2-block-pending" data-index="${i}">
+      <div class="gramma2-block-text">${escapeHtml(block.originalText)}</div>
+      <div class="gramma2-block-state"><span class="gramma2-spinner-sm"></span></div>
+    </div>`;
+  }
+  return `<div class="gramma2-block-row" data-index="${i}">
+    <div class="gramma2-block-text" data-original="${escapeHtml(block.originalText)}" data-suggestion="${escapeHtml(block.suggestion)}">${renderReviewInline(block.originalText, block.suggestion)}</div>
+    <div class="gramma2-block-actions">
+      <button class="gramma2-block-apply" title="Apply">&#x2713;</button>
+      <button class="gramma2-block-ignore" title="Skip">&#x2715;</button>
+    </div>
+  </div>`;
+}
 
-  const totalBlocks = reviewBlocks.length;
-  const cachedAhead = reviewBlocks.filter(b =>
-    b.blockIndex > currentBlockIndex && b.status === "ready"
+function renderReviewInline(original, suggestion) {
+  if (_diffView) return renderDiffHtml(original, suggestion);
+  return `<span class="gramma2-block-before">${escapeHtml(original)}</span>
+    <span class="gramma2-block-after">${escapeHtml(suggestion)}</span>`;
+}
+
+function showBlockList() {
+  if (aggressiveApplyAll) return;
+
+  const pending = reviewBlocks.filter(b => b.status === "ready").length;
+  const unresolved = reviewBlocks.filter(b =>
+    b.status !== "applied" && b.status !== "ignored"
   ).length;
-  const cachedLabel = cachedAhead > 0 ? `${cachedAhead} next ready` : "prefetching...";
+
+  // Everything decided — nothing left to show.
+  if (unresolved === 0) {
+    const anyReviewed = reviewBlocks.some(b => b.suggestion !== null);
+    if (anyReviewed) showReviewDone();
+    else contentEl.innerHTML = '<div class="gramma2-no-changes">No changes suggested</div>';
+    return;
+  }
+
+  const waiting = reviewBlocks.filter(b =>
+    b.status === "queued" || b.status === "in_flight"
+  ).length;
+  const label = waiting > 0
+    ? `${pending} ready, ${waiting} still coming`
+    : `${pending} suggestion${pending === 1 ? "" : "s"}`;
 
   contentEl.innerHTML = `
     <div class="gramma2-review-header">
-      <span class="gramma2-review-count">Fix block ${currentBlockIndex + 1} of ${totalBlocks}</span>
-      <span class="gramma2-review-ready">${cachedLabel}</span>
+      <span class="gramma2-review-count">${label}</span>
       <button class="gramma2-diff-toggle" title="${_diffView ? "Show before and after" : "Show changes inline"}">${_diffView ? "before/after" : "changes"}</button>
     </div>
-    ${renderReviewBody(block.originalText, block.suggestion)}
-    <div class="gramma2-review-actions">
-      <button class="gramma2-btn-secondary gramma2-ignore">Ignore</button>
-      <button class="gramma2-btn-primary gramma2-apply">Apply</button>
-      <button class="gramma2-btn-secondary gramma2-apply-all-remaining">Apply all remaining</button>
-    </div>`;
-
-  contentEl.querySelectorAll("button").forEach(btn => {
-    btn.addEventListener("mousedown", (e) => e.preventDefault());
-  });
-
-  wireDiffToggle(showCurrentReadyBlock);
-  contentEl.querySelector(".gramma2-apply").addEventListener("click", () => applyCurrentBlock());
-  contentEl.querySelector(".gramma2-ignore").addEventListener("click", () => ignoreCurrentBlock());
-  contentEl.querySelector(".gramma2-apply-all-remaining").addEventListener("click", () => applyAllRemainingBlocks());
-
-  highlightReviewItem(block);
-}
-
-function showWaitingState() {
-  const totalBlocks = reviewBlocks.length;
-  const readyCount = reviewBlocks.filter(b =>
-    b.status === "ready" || b.status === "applied" || b.status === "ignored"
-  ).length;
-
-  contentEl.innerHTML = `
-    <div class="gramma2-waiting">
-      <div class="gramma2-loading">
-        <div class="gramma2-spinner"></div>
-        <span>Preparing next fixes...</span>
-      </div>
-      <div class="gramma2-waiting-progress">${readyCount} of ${totalBlocks} blocks ready</div>
-    </div>`;
-}
-
-function showBlockError(block) {
-  contentEl.innerHTML = `
-    <div class="gramma2-review-header">
-      <span class="gramma2-review-count">Block ${block.blockIndex + 1} failed</span>
+    <div class="gramma2-block-list">
+      ${reviewBlocks.map(renderBlockRow).join("")}
     </div>
-    <div class="gramma2-review-original">${escapeHtml(block.originalText)}</div>
-    <div class="gramma2-error">Failed to process this block</div>
     <div class="gramma2-review-actions">
-      <button class="gramma2-btn-secondary gramma2-ignore">Ignore</button>
-      <button class="gramma2-btn-primary gramma2-retry">Retry</button>
+      <button class="gramma2-btn-primary gramma2-apply-all-remaining">Apply all</button>
+      <button class="gramma2-btn-secondary gramma2-cancel-review">Cancel</button>
     </div>`;
 
   contentEl.querySelectorAll("button").forEach(btn => {
     btn.addEventListener("mousedown", (e) => e.preventDefault());
   });
+  wireDiffToggle(showBlockList);
 
-  contentEl.querySelector(".gramma2-retry").addEventListener("click", () => {
-    block.status = "queued";
-    dispatchBlock(block);
-    showWaitingState();
+  contentEl.querySelectorAll(".gramma2-block-row").forEach(row => {
+    const index = Number(row.dataset.index);
+    // Hovering a row shows where in the field that suggestion belongs. The
+    // sequential UI highlighted the block under review; with every row on
+    // screen at once, hover is the natural equivalent.
+    row.addEventListener("mouseenter", () => {
+      const block = reviewBlocks[index];
+      if (block && !block.domBlock) highlightReviewItem(block);
+    });
+    const apply = row.querySelector(".gramma2-block-apply");
+    const ignore = row.querySelector(".gramma2-block-ignore");
+    const retry = row.querySelector(".gramma2-block-retry");
+    if (apply) apply.addEventListener("click", () => applyBlockAt(index));
+    if (ignore) ignore.addEventListener("click", () => ignoreBlockAt(index));
+    if (retry) retry.addEventListener("click", () => {
+      const block = reviewBlocks[index];
+      block.status = "queued";
+      dispatchBlock(block);
+      showBlockList();
+    });
   });
-  contentEl.querySelector(".gramma2-ignore").addEventListener("click", () => {
-    block.status = "ignored";
-    moveToNextBlock();
-  });
+
+  contentEl.querySelector(".gramma2-apply-all-remaining")
+    .addEventListener("click", () => applyAllRemainingBlocks());
+  contentEl.querySelector(".gramma2-cancel-review")
+    .addEventListener("click", () => hidePopup());
 }
 
-function applyCurrentBlock() {
-  const block = reviewBlocks[currentBlockIndex];
+function ignoreBlockAt(index) {
+  reviewBlocks[index].status = "ignored";
+  scheduleMoreBlocks();
+  showBlockList();
+}
+
+
+
+
+function applyBlockAt(index) {
+  const block = reviewBlocks[index];
 
   // Block-local path for rich contenteditable
   if (block.domBlock) {
@@ -2898,13 +2851,15 @@ function applyCurrentBlock() {
           reviewBlocks[i].endOffset += delta;
         }
       }
-      moveToNextBlock();
+      scheduleMoreBlocks();
+      showBlockList();
       return;
     }
-    // Fall through to show fallback UI (don't do destructive whole-root replacement)
-    console.warn("[gramma2] block-local apply failed, showing fallback");
+    // Fall through rather than doing a destructive whole-root replacement.
+    console.warn("[gramma2] block-local apply failed, skipping block");
     block.status = "ignored";
-    moveToNextBlock();
+    scheduleMoreBlocks();
+    showBlockList();
     return;
   }
 
@@ -2930,18 +2885,8 @@ function applyCurrentBlock() {
     reviewBlocks[i].endOffset += delta;
   }
 
-  moveToNextBlock();
-}
-
-function ignoreCurrentBlock() {
-  reviewBlocks[currentBlockIndex].status = "ignored";
-  moveToNextBlock();
-}
-
-function moveToNextBlock() {
-  currentBlockIndex++;
   scheduleMoreBlocks();
-  skipToNextReviewableBlock();
+  showBlockList();
 }
 
 function applyAllRemainingBlocks() {

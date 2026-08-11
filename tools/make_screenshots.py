@@ -267,7 +267,8 @@ def capture_scenarios(context, demo_url):
     # Long text, block by block.
     open_toolbar(page, "#demo-progressive")
     pick_model(page)
-    expect(popup.locator(".gramma2-apply")).to_be_visible(timeout=20000)
+    expect(popup.locator(".gramma2-block-apply").first).to_be_visible(timeout=20000)
+    page.wait_for_timeout(2500)
     shot(page, "progressive-review", page.locator("#demo-progressive"), popup)
     page.keyboard.press("Escape")
     page.click("header")
@@ -286,6 +287,7 @@ def capture_scenarios(context, demo_url):
     pick_model(page)
     apply_all = popup.locator(".gramma2-apply-all-remaining")
     expect(apply_all).to_be_visible(timeout=20000)
+    page.wait_for_timeout(2500)
     apply_all.click()
     page.wait_for_timeout(2000)
     page.click("header")

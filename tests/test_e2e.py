@@ -1,4 +1,5 @@
 import re
+import time
 
 from playwright.sync_api import expect
 
@@ -24,19 +25,55 @@ def seed_local_model(browser_context, extension_id):
     })
 
 
-def _review_original(page):
-    """Original text of the block under review, in either presentation mode."""
-    diff = page.locator(".gramma2-review-diff")
-    if diff.count():
-        return diff.get_attribute("data-original")
-    return _review_original(page)
+def _actionable_rows(page):
+    """Rows still awaiting a decision, i.e. the ones with an apply button."""
+    return page.locator(".gramma2-block-row:has(.gramma2-block-apply)")
 
 
-def _review_suggestion(page):
-    diff = page.locator(".gramma2-review-diff")
-    if diff.count():
-        return diff.get_attribute("data-suggestion")
-    return _review_suggestion(page)
+def _actionable_originals(page):
+    return page.locator(
+        ".gramma2-block-row:has(.gramma2-block-apply) .gramma2-block-text"
+    ).evaluate_all("els => els.map(e => e.getAttribute('data-original'))")
+
+
+def _review_original(page, index=0):
+    """Original text of an undecided row, whichever presentation is active."""
+    return _actionable_originals(page)[index]
+
+
+def _review_suggestion(page, index=0):
+    return _actionable_rows(page).nth(index).locator(
+        ".gramma2-block-text").get_attribute("data-suggestion")
+
+
+def _wait_until_decided(page, original, timeout=5000):
+    """Wait for one specific row to leave the undecided set.
+
+    Counting rows will not do: blocks keep streaming in, so the total grows
+    while the user is deciding.
+    """
+    deadline = time.monotonic() + timeout / 1000
+    while time.monotonic() < deadline:
+        if original not in _actionable_originals(page):
+            return
+        page.wait_for_timeout(100)
+    raise AssertionError(f"row is still undecided: {original[:60]!r}")
+
+
+def _apply_row(page, index=0):
+    original = _review_original(page, index)
+    _actionable_rows(page).nth(index).locator(".gramma2-block-apply").click()
+    _wait_until_decided(page, original)
+
+
+def _ignore_row(page, index=0):
+    original = _review_original(page, index)
+    _actionable_rows(page).nth(index).locator(".gramma2-block-ignore").click()
+    _wait_until_decided(page, original)
+
+
+def _wait_for_rows(page):
+    expect(_actionable_rows(page).first).to_be_visible(timeout=15000)
 
 
 def _click_icon_and_pick_local(page):
@@ -312,9 +349,9 @@ def test_long_text_shows_progressive_review(page):
 
     review_count = page.locator(".gramma2-review-count")
     expect(review_count).to_be_visible(timeout=5000)
-    expect(review_count).to_contain_text("Fix block")
-    # Block review defaults to the inline diff presentation.
-    expect(page.locator(".gramma2-review-diff")).to_be_visible()
+    # Every suggestion is listed at once, each as an inline diff.
+    _wait_for_rows(page)
+    expect(_actionable_rows(page).first.locator(".gramma2-diff-ins").first).to_be_visible()
 
 
 def test_apply_all_remaining_replaces_text(page):
@@ -338,7 +375,7 @@ def test_review_apply_changes_current_block(page):
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
 
     original = _review_original(page)
-    page.locator(".gramma2-apply").click()
+    _apply_row(page)
 
     # Text should contain the fixed block
     new_text = page.input_value("#test-textarea")
@@ -358,7 +395,7 @@ def test_review_ignore_skips_current_block(page):
 
     original_block = _review_original(page)
     text_before = page.input_value("#test-textarea")
-    page.locator(".gramma2-ignore").click()
+    _ignore_row(page)
 
     # Text should be unchanged
     assert page.input_value("#test-textarea") == text_before
@@ -380,7 +417,10 @@ def test_review_highlight_selects_current_textarea_block(page):
     _fill_long_text(page, "#test-textarea", 5)
     page.click("#test-textarea")
     _click_icon_and_pick_local(page)
-    expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
+    _wait_for_rows(page)
+    # Hovering a row highlights the text it belongs to.
+    _actionable_rows(page).first.hover()
+    page.wait_for_timeout(200)
 
     sel_start = page.evaluate("document.getElementById('test-textarea').selectionStart")
     sel_end = page.evaluate("document.getElementById('test-textarea').selectionEnd")
@@ -428,8 +468,7 @@ def test_progressive_mode_activates_for_long_text(page):
     # Should eventually show block review UI (blocks process quickly with mock)
     review_count = page.locator(".gramma2-review-count")
     expect(review_count).to_be_visible(timeout=5000)
-    expect(review_count).to_contain_text("Fix block")
-    expect(review_count).to_contain_text("of")
+    _wait_for_rows(page)
 
 
 def test_progressive_apply_block_changes_text(page):
@@ -440,7 +479,7 @@ def test_progressive_apply_block_changes_text(page):
 
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
     original_block = _review_original(page)
-    page.locator(".gramma2-apply").click()
+    _apply_row(page)
 
     # Text should contain the fixed block
     new_text = page.input_value("#test-textarea")
@@ -461,7 +500,7 @@ def test_progressive_ignore_block_keeps_text(page):
     original_block = _review_original(page)
     text_before = page.input_value("#test-textarea")
 
-    page.locator(".gramma2-ignore").click()
+    _ignore_row(page)
 
     # Original block text should still be present
     text_after = page.input_value("#test-textarea")
@@ -493,12 +532,12 @@ def test_progressive_block_offsets_after_apply(page):
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
 
     # Apply first block
-    page.locator(".gramma2-apply").click()
+    _apply_row(page)
 
     # Apply second block
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=2000)
     second_original = _review_original(page)
-    page.locator(".gramma2-apply").click()
+    _apply_row(page)
 
     # Both fixes should be in the text
     new_text = page.input_value("#test-textarea")
@@ -540,8 +579,8 @@ def test_progressive_shows_done_after_all_blocks_reviewed(page):
             break
         if page.locator(".gramma2-popup").is_hidden():
             break  # auto-dismissed after "All done"
-        if page.locator(".gramma2-ignore").is_visible():
-            page.locator(".gramma2-ignore").click()
+        if _actionable_rows(page).count():
+            _ignore_row(page)
             page.wait_for_timeout(100)
         else:
             page.wait_for_timeout(100)
@@ -558,9 +597,8 @@ def test_progressive_shows_waiting_when_backend_slow(page, slow_improve):
     page.click("#test-textarea")
     _click_icon_and_pick_local(page)
 
-    # With 500ms delay, preparing/waiting state should be visible
-    waiting_or_preparing = page.locator(".gramma2-preparing, .gramma2-waiting")
-    expect(waiting_or_preparing.first).to_be_visible(timeout=2000)
+    # With a 500ms delay, rows are listed but still waiting on the backend.
+    expect(page.locator(".gramma2-block-pending").first).to_be_visible(timeout=3000)
 
 
 def test_progressive_bounded_lookahead_limits_ready_blocks(page):
@@ -994,10 +1032,10 @@ def test_rich_long_progressive_review_preserves_formatting(page):
 
     review_count = page.locator(".gramma2-review-count")
     expect(review_count).to_be_visible(timeout=5000)
-    expect(review_count).to_contain_text("Fix block")
+    _wait_for_rows(page)
 
     # Apply the first block
-    page.locator(".gramma2-apply").click()
+    _apply_row(page)
 
     # Text should contain fix
     new_text = page.inner_text(f"#{el_id}")
@@ -1068,7 +1106,7 @@ def test_rich_long_ignore_block_preserves_all_formatting(page):
     review_count = page.locator(".gramma2-review-count")
     expect(review_count).to_be_visible(timeout=5000)
 
-    page.locator(".gramma2-ignore").click()
+    _ignore_row(page)
 
     # Text unchanged
     assert page.inner_text(f"#{el_id}") == text_before
@@ -1091,12 +1129,12 @@ def test_rich_long_apply_then_apply_preserves_formatting(page):
 
     # Apply first block
     first_original = _review_original(page)
-    page.locator(".gramma2-apply").click()
+    _apply_row(page)
 
     # Apply second block (may need longer for progressive to process next block)
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
     second_original = _review_original(page)
-    page.locator(".gramma2-apply").click()
+    _apply_row(page)
 
     new_text = page.inner_text(f"#{el_id}")
     assert f"Fixed: {first_original}" in new_text
@@ -1120,7 +1158,7 @@ def test_rich_long_undo_after_block_apply(page):
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
 
     # Apply first block
-    page.locator(".gramma2-apply").click()
+    _apply_row(page)
 
     # Dismiss popup
     page.click("h1")
@@ -1276,7 +1314,7 @@ def test_slack_like_single_block_apply_does_not_merge_paragraphs(page):
     _click_icon_and_pick_local(page)
 
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
-    page.locator(".gramma2-apply").click()
+    _apply_row(page)
 
     dom_after = _get_block_structure(page, SLACK_EDITOR_ID)
     assert dom_after["paragraphs"] == dom_before["paragraphs"], (
@@ -1300,10 +1338,10 @@ def test_slack_like_apply_in_list_preserves_list(page):
         original = _review_original(page)
         # Check if current block is from a list (contains typical list content)
         if any(kw in original for kw in ["source files", "errors", "function", "Faster onboarding", "Searchable output"]):
-            page.locator(".gramma2-apply").click()
+            _apply_row(page)
             break
-        if page.locator(".gramma2-ignore").is_visible():
-            page.locator(".gramma2-ignore").click()
+        if _actionable_rows(page).count():
+            _ignore_row(page)
             page.wait_for_timeout(100)
         if page.locator(".gramma2-done").is_visible():
             break
@@ -1324,7 +1362,7 @@ def test_slack_like_ignore_leaves_dom_unchanged(page):
     _click_icon_and_pick_local(page)
 
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
-    page.locator(".gramma2-ignore").click()
+    _ignore_row(page)
 
     dom_after = _get_block_structure(page, SLACK_EDITOR_ID)
     text_after = page.inner_text(f"#{SLACK_EDITOR_ID}")
@@ -1345,12 +1383,12 @@ def test_slack_like_apply_two_blocks_in_different_paragraphs(page):
 
     # Apply first block
     first_original = _review_original(page)
-    page.locator(".gramma2-apply").click()
+    _apply_row(page)
 
     # Apply second block
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
     second_original = _review_original(page)
-    page.locator(".gramma2-apply").click()
+    _apply_row(page)
 
     text = page.inner_text(f"#{SLACK_EDITOR_ID}")
     assert f"Fixed: {first_original}" in text
@@ -1369,7 +1407,7 @@ def test_slack_like_undo_after_block_apply(page):
     _click_icon_and_pick_local(page)
 
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
-    page.locator(".gramma2-apply").click()
+    _apply_row(page)
 
     # Dismiss popup
     page.click("h1")
@@ -1392,7 +1430,7 @@ def test_slack_like_typing_after_apply(page):
     _click_icon_and_pick_local(page)
 
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
-    page.locator(".gramma2-apply").click()
+    _apply_row(page)
 
     # Dismiss popup
     page.click("h1")
@@ -1491,7 +1529,7 @@ def test_inline_strong_at_start_preserved_when_trailing_text_changes(page):
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
 
     # Apply first block (P0 content)
-    page.locator(".gramma2-apply").click()
+    _apply_row(page)
 
     tags_after = _get_inline_fmt_tags(page, INLINE_FMT_ID, 0)
     assert tags_after is not None
@@ -1518,10 +1556,10 @@ def test_inline_code_in_middle_preserved_when_surrounding_text_changes(page):
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
 
     # Skip to P1 — ignore first block
-    page.locator(".gramma2-ignore").click()
+    _ignore_row(page)
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
 
-    page.locator(".gramma2-apply").click()
+    _apply_row(page)
 
     tags_after = _get_inline_fmt_tags(page, INLINE_FMT_ID, 1)
     assert tags_after is not None
@@ -1541,12 +1579,12 @@ def test_inline_em_and_strong_mixed_preserved(page):
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
 
     # Skip to P2 — ignore first two blocks
-    page.locator(".gramma2-ignore").click()
+    _ignore_row(page)
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
-    page.locator(".gramma2-ignore").click()
+    _ignore_row(page)
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
 
-    page.locator(".gramma2-apply").click()
+    _apply_row(page)
 
     tags_after = _get_inline_fmt_tags(page, INLINE_FMT_ID, 2)
     assert tags_after is not None
@@ -1574,7 +1612,7 @@ def test_inline_no_change_preserves_all_formatting(page):
     _click_icon_and_pick_local(page)
     expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
 
-    page.locator(".gramma2-apply").click()
+    _apply_row(page)
 
     # Dismiss popup
     page.click("h1")
@@ -1597,10 +1635,10 @@ def test_inline_bullet_marker_preserved(page):
 
     # Skip to P3
     for _ in range(3):
-        page.locator(".gramma2-ignore").click()
+        _ignore_row(page)
         expect(page.locator(".gramma2-review-count")).to_be_visible(timeout=5000)
 
-    page.locator(".gramma2-apply").click()
+    _apply_row(page)
 
     tags_after = _get_inline_fmt_tags(page, INLINE_FMT_ID, 3)
     assert tags_after is not None
@@ -2473,7 +2511,7 @@ def test_block_review_shows_an_inline_diff_by_default(page, browser_context, ext
     _set_diff_view(browser_context, extension_id, True)
     _open_block_review_with_diff_text(page)
 
-    diff = page.locator(".gramma2-review-diff")
+    diff = _actionable_rows(page).first.locator(".gramma2-block-text")
     expect(diff).to_be_visible(timeout=5000)
     # Before/after boxes give way to the single diff line.
     expect(page.locator(".gramma2-review-original")).to_have_count(0)
@@ -2483,7 +2521,7 @@ def test_block_review_shows_an_inline_diff_by_default(page, browser_context, ext
 def test_diff_marks_both_deletions_and_insertions(page, browser_context, extension_id):
     _set_diff_view(browser_context, extension_id, True)
     _open_block_review_with_diff_text(page)
-    expect(page.locator(".gramma2-review-diff")).to_be_visible(timeout=5000)
+    expect(_actionable_rows(page).first.locator(".gramma2-block-text")).to_be_visible(timeout=5000)
 
     deleted = page.locator(".gramma2-diff-del")
     inserted = page.locator(".gramma2-diff-ins")
@@ -2498,7 +2536,7 @@ def test_unchanged_words_are_not_marked(page, browser_context, extension_id):
     """Only the changed words carry markup — the rest stays plain."""
     _set_diff_view(browser_context, extension_id, True)
     _open_block_review_with_diff_text(page)
-    diff = page.locator(".gramma2-review-diff")
+    diff = _actionable_rows(page).first.locator(".gramma2-block-text")
     expect(diff).to_be_visible(timeout=5000)
 
     marked = page.evaluate(
@@ -2512,23 +2550,24 @@ def test_unchanged_words_are_not_marked(page, browser_context, extension_id):
 def test_diff_toggle_switches_to_before_and_after(page, browser_context, extension_id):
     _set_diff_view(browser_context, extension_id, True)
     _open_block_review_with_diff_text(page)
-    expect(page.locator(".gramma2-review-diff")).to_be_visible(timeout=5000)
+    expect(_actionable_rows(page).first.locator(".gramma2-block-text")).to_be_visible(timeout=5000)
 
     page.locator(".gramma2-diff-toggle").click()
-    expect(page.locator(".gramma2-review-original")).to_be_visible(timeout=2000)
-    expect(page.locator(".gramma2-review-suggestion")).to_be_visible(timeout=2000)
-    expect(page.locator(".gramma2-review-diff")).to_have_count(0)
+    first_row = _actionable_rows(page).first
+    expect(first_row.locator(".gramma2-block-before")).to_be_visible(timeout=2000)
+    expect(first_row.locator(".gramma2-block-after")).to_be_visible(timeout=2000)
+    expect(page.locator(".gramma2-diff-ins")).to_have_count(0)
 
     page.locator(".gramma2-diff-toggle").click()
-    expect(page.locator(".gramma2-review-diff")).to_be_visible(timeout=2000)
+    expect(_actionable_rows(page).first.locator(".gramma2-diff-ins").first).to_be_visible(timeout=2000)
 
 
 def test_diff_toggle_choice_persists(page, browser_context, extension_id):
     _set_diff_view(browser_context, extension_id, True)
     _open_block_review_with_diff_text(page)
-    expect(page.locator(".gramma2-review-diff")).to_be_visible(timeout=5000)
+    expect(_actionable_rows(page).first.locator(".gramma2-block-text")).to_be_visible(timeout=5000)
     page.locator(".gramma2-diff-toggle").click()
-    expect(page.locator(".gramma2-review-original")).to_be_visible(timeout=2000)
+    expect(_actionable_rows(page).first.locator(".gramma2-block-before")).to_be_visible(timeout=2000)
 
     popup = _open_popup(browser_context, extension_id)
     stored = popup.evaluate(

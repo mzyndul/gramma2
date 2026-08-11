@@ -407,3 +407,97 @@
   text-align: center;
   margin-top: 6px;
 }
+
+/* Block list — every suggestion at once, decided in any order */
+.gramma2-block-list {
+  max-height: 320px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.gramma2-block-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 14px;
+  border-bottom: 1px solid #f0f0f0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.gramma2-block-row:last-child {
+  border-bottom: none;
+}
+
+.gramma2-block-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.gramma2-block-actions {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 4px;
+}
+
+.gramma2-block-actions button {
+  width: 24px;
+  height: 24px;
+  border: 1px solid #ddd;
+  background: #fff;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  color: #666;
+  padding: 0;
+}
+
+.gramma2-block-apply:hover {
+  background: #4CAF50;
+  border-color: #4CAF50;
+  color: #fff;
+}
+
+.gramma2-block-ignore:hover,
+.gramma2-block-retry:hover {
+  background: #eee;
+  color: #333;
+}
+
+.gramma2-block-state {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: #aaa;
+  padding-top: 3px;
+}
+
+.gramma2-block-applied .gramma2-block-text,
+.gramma2-block-ignored .gramma2-block-text,
+.gramma2-block-pending .gramma2-block-text {
+  color: #aaa;
+}
+
+.gramma2-block-ignored .gramma2-block-text {
+  text-decoration: line-through;
+}
+
+.gramma2-block-failed .gramma2-block-text {
+  color: #e53935;
+}
+
+.gramma2-block-before {
+  color: #b0b0b0;
+  text-decoration: line-through;
+  margin-right: 6px;
+}
+
+.gramma2-spinner-sm {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border: 2px solid #e6e6e6;
+  border-top-color: #bbb;
+  border-radius: 50%;
+  animation: gramma2-spin 0.6s linear infinite;
+}
