@@ -154,6 +154,9 @@ def _wait_for_exit(pids, *, timeout):
 # Mock grammar server on port 8555 (deterministic, no real LLM)
 # ---------------------------------------------------------------------------
 
+# The key the mock server demands, and the e2e suite seeds into the extension.
+TEST_API_KEY = "e2e-test-key-0123456789"
+
 _DEFAULT_MOCK_MODELS = [
     {"name": "granite4:tiny-h", "label": "granite4"},
     {"name": "qwen3.5:9b", "label": "qwen3.5"},
@@ -192,14 +195,42 @@ class _MockGrammarHandler(SimpleHTTPRequestHandler):
     # model the extension asked for.
     improve_requests = []
 
-    def do_OPTIONS(self):
-        self.send_response(200)
-        self._cors_headers()
+    # API key the mock last saw on any request, so tests can assert it was sent.
+    last_api_key = None
+
+    # (status, body, content type) GET /models answers with instead of the
+    # normal flow — for failures the real server produces before any route runs,
+    # such as the Host check's plain-text 400.
+    forced_models_response = None
+
+    # No do_OPTIONS and no CORS headers, like the real server: the extension
+    # calls from its service worker and popup, which host_permissions exempt
+    # from CORS. A preflight reaching this handler would fail the test.
+
+    def _authorized(self):
+        """Mirror the real server: answer 401 unless X-Gramma2-Key matches."""
+        self.__class__.last_api_key = self.headers.get("X-Gramma2-Key")
+        if self.__class__.last_api_key == TEST_API_KEY:
+            return True
+        self.send_response(401)
+        self.send_header("Content-Type", "application/json")
         self.end_headers()
+        self.wfile.write(json.dumps({"error": "invalid or missing API key"}).encode())
+        return False
 
     def do_GET(self):
         if self.path != "/models":
             return super().do_GET()
+        forced = self.__class__.forced_models_response
+        if forced is not None:
+            status, body, content_type = forced
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.end_headers()
+            self.wfile.write(body.encode())
+            return
+        if not self._authorized():
+            return
         if self.__class__.models is None:
             status, body = 503, {
                 "error": "cannot reach Ollama",
@@ -211,7 +242,6 @@ class _MockGrammarHandler(SimpleHTTPRequestHandler):
                 "codex_available": self.__class__.codex_available,
             }
         self.send_response(status)
-        self._cors_headers()
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(json.dumps(body).encode())
@@ -239,6 +269,9 @@ class _MockGrammarHandler(SimpleHTTPRequestHandler):
         except json.JSONDecodeError:
             data = {}
 
+        if not self._authorized():
+            return
+
         if self.path == "/debug-log":
             self.__class__.debug_log_records.append(data)
             body = json.dumps({"ok": True})
@@ -260,22 +293,15 @@ class _MockGrammarHandler(SimpleHTTPRequestHandler):
             body = json.dumps({"results": results})
         else:
             self.send_response(404)
-            self._cors_headers()
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(json.dumps({"error": "not found"}).encode())
             return
 
         self.send_response(200)
-        self._cors_headers()
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(body.encode())
-
-    def _cors_headers(self):
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
 
     def log_message(self, format, *args):
         pass  # silence request logs during tests
@@ -416,6 +442,10 @@ class _MockModelsControl:
     def set_codex_available(self, available):
         _MockGrammarHandler.codex_available = available
 
+    def force_response(self, status, body, content_type="application/json"):
+        """Make GET /models answer exactly this, bypassing the key check."""
+        _MockGrammarHandler.forced_models_response = (status, body, content_type)
+
 
 # The local backend no longer has a fixed "Local" tab — it needs a model ticked
 # in the popup. Most tests exercise the local backend, so seed this one.
@@ -455,6 +485,7 @@ def mock_models():
     yield control
     _MockGrammarHandler.models = _DEFAULT_MOCK_MODELS.copy()
     _MockGrammarHandler.codex_available = True
+    _MockGrammarHandler.forced_models_response = None
 
 
 @pytest.fixture

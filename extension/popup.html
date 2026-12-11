@@ -121,6 +121,46 @@
       opacity: 1;
     }
 
+    .text-button {
+      margin-top: 2px;
+      padding: 6px 11px;
+      font-family: var(--g2-sans);
+      font-size: 12px;
+      color: var(--g2-ink);
+      background: var(--g2-surface);
+      border: 1px solid var(--g2-line);
+      border-radius: 7px;
+      cursor: pointer;
+    }
+    .text-button:hover {
+      border-color: var(--g2-accent);
+      background: var(--g2-accent-soft);
+    }
+    .text-button:disabled {
+      opacity: 0.6;
+      cursor: default;
+    }
+    .text-button:focus-visible {
+      outline: 2px solid var(--g2-accent);
+      outline-offset: 1px;
+    }
+    .test-result {
+      font-family: var(--g2-mono);
+      font-size: 10.5px;
+      line-height: 1.45;
+      margin-top: 6px;
+      color: var(--g2-ink-2);
+    }
+    .test-result:empty {
+      display: none;
+    }
+    .test-result[data-level="ok"] { color: var(--g2-accent); }
+    .test-result[data-level="warning"] { color: var(--g2-warning); }
+    .test-result[data-level="error"] { color: var(--g2-deleted); }
+    .test-result[data-level="ok"]::before { content: "✓ "; }
+    .test-result[data-level="warning"]::before { content: "⚠ "; }
+    .test-result[data-level="error"]::before { content: "✗ "; }
+
     .models-header {
       display: flex;
       align-items: center;
@@ -222,6 +262,14 @@
     <label class="setting-label" for="server-address">Server address</label>
     <input type="text" id="server-address" class="setting-input" placeholder="http://localhost:8555">
     <div id="saved-hint" class="saved-hint">Saved</div>
+  </div>
+  <div class="setting-group">
+    <label class="setting-label" for="api-key">API key</label>
+    <input type="password" id="api-key" class="setting-input" placeholder="GRAMMA2_API_KEY"
+           autocomplete="off" spellcheck="false">
+    <div id="api-key-saved-hint" class="saved-hint">Saved</div>
+    <button type="button" id="test-connection" class="text-button">Test connection</button>
+    <div id="test-result" class="test-result" role="status" aria-live="polite"></div>
   </div>
   <div class="setting-group">
     <div class="models-header">

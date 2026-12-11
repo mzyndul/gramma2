@@ -129,17 +129,12 @@ def make_handler(corrections: Corrections):
 
         def _send(self, payload, status=200):
             body = json.dumps(payload).encode()
+            # No CORS headers, like the real server: the extension does not need them.
             self.send_response(status)
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
-
-        def do_OPTIONS(self):
-            self._send({})
 
         def do_GET(self):
             if self.path == "/models":
@@ -197,6 +192,9 @@ def seed_storage(context, ext_id, server):
         "v => chrome.storage.local.set(v)",
         {
             "serverAddress": server,
+            # Any value: the demo server does not check it, but the popup shot
+            # should show the field filled in, as it is in real use.
+            "apiKey": "demo-api-key-0123456789",
             "enabled": True,
             "debugEnabled": False,
             "enabledModels": TAB_MODELS,
@@ -277,6 +275,11 @@ def capture_popup(context, ext_id):
     page.set_viewport_size({"width": 320, "height": 560})
     page.goto(f"chrome-extension://{ext_id}/popup.html")
     expect(page.locator(".model-row").first).to_be_visible(timeout=5000)
+    # Show a passed connection test: it is what a user checks after setup.
+    page.locator("#test-connection").click()
+    expect(page.locator("#test-result")).to_have_attribute("data-level", "ok", timeout=5000)
+    page.mouse.move(0, 0)  # leave the button in its resting state, not hovered
+    page.locator("#test-connection").blur()
     page.wait_for_timeout(400)
     OUT_DIR.mkdir(exist_ok=True)
     height = page.evaluate("Math.ceil(document.body.getBoundingClientRect().height) + 24")

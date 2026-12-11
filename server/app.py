@@ -1,11 +1,11 @@
 import logging
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .backends import (
     BACKENDS,
@@ -15,18 +15,56 @@ from .backends import (
     list_ollama_models,
 )
 from .debug_log import append_debug_record, debug_logging_enabled
+from .security import (
+    API_KEY_HEADER,
+    DEBUG_ID_PATTERN,
+    MAX_BATCH_SENTENCES,
+    MAX_BODY_BYTES,
+    MAX_DEBUG_ID_LENGTH,
+    MAX_TEXT_LENGTH,
+    AuthError,
+    allowed_hosts,
+    check_api_key,
+)
 from .service import improve_single, improve_batch
 
 log = logging.getLogger("gramma2")
 
-app = FastAPI(title="Gramma2")
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+def require_api_key(
+    key: Annotated[str | None, Header(alias=API_KEY_HEADER)] = None,
+) -> None:
+    check_api_key(key)
+
+
+# No CORS middleware, on purpose: the extension calls from its service worker
+# and popup, whose host_permissions already exempt them from CORS. Allowing
+# origins here would only let web pages read the responses.
+# The interactive docs are off too — they are unauthenticated routes.
+app = FastAPI(
+    title="Gramma2",
+    dependencies=[Depends(require_api_key)],
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
+
+# Rejects DNS rebinding: a page on attacker.example that resolves to 127.0.0.1
+# still sends Host: attacker.example.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts())
+
+
+@app.middleware("http")
+async def limit_body_size(request: Request, call_next):
+    length = request.headers.get("content-length")
+    if length is not None and (not length.isdigit() or int(length) > MAX_BODY_BYTES):
+        return JSONResponse(status_code=413, content={"error": "request body too large"})
+    return await call_next(request)
+
+
+@app.exception_handler(AuthError)
+async def auth_exception_handler(request, exc: AuthError):
+    return JSONResponse(status_code=exc.status_code, content={"error": exc.message})
 
 
 @app.exception_handler(RequestValidationError)
@@ -34,29 +72,36 @@ async def validation_exception_handler(request, exc):
     return JSONResponse(status_code=400, content={"error": "invalid request"})
 
 
+DebugId = Annotated[
+    str | None,
+    Field(default=None, max_length=MAX_DEBUG_ID_LENGTH, pattern=DEBUG_ID_PATTERN),
+]
+Sentence = Annotated[str, Field(max_length=MAX_TEXT_LENGTH)]
+
+
 class ImproveRequest(BaseModel):
-    text: str = ""
+    text: str = Field(default="", max_length=MAX_TEXT_LENGTH)
     backend: str = "local"
     # Ollama model to use. Omitted means the server's GRAMMA2_OLLAMA_MODEL.
     model: str | None = Field(default=None, max_length=MAX_MODEL_NAME_LENGTH)
-    context: str | None = None
-    debug_session_id: str | None = None
-    debug_request_id: str | None = None
+    context: str | None = Field(default=None, max_length=50)
+    debug_session_id: DebugId = None
+    debug_request_id: str | None = Field(default=None, max_length=MAX_DEBUG_ID_LENGTH)
 
 
 class BatchRequest(BaseModel):
-    sentences: list[str] = []
+    sentences: list[Sentence] = Field(default=[], max_length=MAX_BATCH_SENTENCES)
     backend: str = "local"
     model: str | None = Field(default=None, max_length=MAX_MODEL_NAME_LENGTH)
-    debug_session_id: str | None = None
-    debug_request_id: str | None = None
+    debug_session_id: DebugId = None
+    debug_request_id: str | None = Field(default=None, max_length=MAX_DEBUG_ID_LENGTH)
 
 
 class DebugLogRequest(BaseModel):
-    session_id: str
-    event: str
+    session_id: str = Field(max_length=MAX_DEBUG_ID_LENGTH, pattern=DEBUG_ID_PATTERN)
+    event: str = Field(max_length=100)
     payload: dict[str, Any] = {}
-    timestamp: str | None = None
+    timestamp: str | None = Field(default=None, max_length=64)
 
 
 def append_backend_debug_log(

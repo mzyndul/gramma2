@@ -2,11 +2,11 @@
   "inputs": {
     "demo/index.html": "a80d6e15512f66ff7bc352aa4316ec43e7f47b278013f83a01bf5ef6f13b3718",
     "extension/content.js": "31b486b0ad3c460c761e700474e0c17cad7b73a8399911d577fe2442d2b8b72f",
-    "extension/popup.html": "d236f6b7ff0e36040bdd6090e0d9ce85ec80efd51559bed3e7de29f7f8d6d5e7",
-    "extension/popup.js": "95c140172846d6102c0e49f0d757114993de779cdd5a9a1c1774044d699d30a8",
+    "extension/popup.html": "3ed98beb9e2043638436517494451eb4304758c02369e4d1414f4129c9acf92e",
+    "extension/popup.js": "aaaeccfa7c483094d1364246eb8b67b18ab83bd79fdbe81c6618ab8bc9f2675e",
     "extension/styles.css": "a6771e8d3b94e23ceb9667b15fdffda3a05b235d734b6ac17500fd616c3c06b2",
     "extension/tokens.css": "342ca7335f04764a846d663c9c7b7b751cef23d8584b524ed245a5f06b8aab81",
     "tools/demo_corrections.json": "7022f9427372189727823d54d55b083347a9d830088e22755d81afbd6cf2e1f6",
-    "tools/make_screenshots.py": "437780bcb98a566e6357e5186e63f56636a0042d4a5beda0eec702feffe84223"
+    "tools/make_screenshots.py": "2e89ea7e42a69d882ccf636b7b94dda2f551d8c8e80cb823f3020f2a160dfa51"
   }
 }

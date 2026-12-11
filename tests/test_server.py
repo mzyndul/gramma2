@@ -1,5 +1,6 @@
 import io
 import json
+import subprocess
 import time
 import urllib.error
 from unittest.mock import patch
@@ -25,9 +26,26 @@ def _fresh_cache():
     clear_cache()
 
 
+TEST_API_KEY = "test-key-0123456789abcdef"
+
+
+@pytest.fixture(autouse=True)
+def _api_key(monkeypatch):
+    monkeypatch.setenv("GRAMMA2_API_KEY", TEST_API_KEY)
+
+
 @pytest.fixture
 def client():
-    return TestClient(app)
+    # base_url sets the Host header; "testserver" would fail the Host check.
+    return TestClient(
+        app, base_url="http://localhost", headers={"X-Gramma2-Key": TEST_API_KEY}
+    )
+
+
+@pytest.fixture
+def anon_client():
+    """A client that sends no API key, as a web page would."""
+    return TestClient(app, base_url="http://localhost")
 
 
 # ---------------------------------------------------------------------------
@@ -100,25 +118,126 @@ def test_prompt_template_formats_with_literal_braces():
     assert rendered.endswith("Text:\nhello")
 
 
-def test_cors_headers(client):
+def test_no_cors_headers_for_web_pages(client):
+    """A web page must not be able to read responses from the local server."""
     resp = client.post(
         "/improve",
         json={"text": "test", "backend": "fake"},
-        headers={"Origin": "http://example.com"},
+        headers={"Origin": "https://evil.example"},
     )
-    assert resp.headers["Access-Control-Allow-Origin"] == "*"
+    assert "access-control-allow-origin" not in resp.headers
 
 
-def test_options_preflight(client):
-    resp = client.options(
+def test_preflight_from_web_page_is_not_granted(anon_client):
+    resp = anon_client.options(
         "/improve",
         headers={
-            "Origin": "http://example.com",
+            "Origin": "https://evil.example",
             "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type,x-gramma2-key",
         },
     )
+    assert "access-control-allow-origin" not in resp.headers
+
+
+# ---------------------------------------------------------------------------
+# Authentication, Host check, size limits
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("method,path,body", [
+    ("get", "/models", None),
+    ("post", "/improve", {"text": "he go to store", "backend": "fake"}),
+    ("post", "/improve-batch", {"sentences": ["he go."], "backend": "fake"}),
+    ("post", "/debug-log", {"session_id": "abc", "event": "e"}),
+])
+def test_every_endpoint_requires_the_api_key(anon_client, method, path, body):
+    kwargs = {"json": body} if body is not None else {}
+    resp = getattr(anon_client, method)(path, **kwargs)
+    assert resp.status_code == 401
+    assert resp.json() == {"error": "invalid or missing API key"}
+
+
+@patch("server.backends.call_codex")
+def test_wrong_api_key_never_reaches_a_backend(mock_call, anon_client):
+    resp = anon_client.post(
+        "/improve",
+        json={"text": "he go to store", "backend": "codex"},
+        headers={"X-Gramma2-Key": "wrong-key-0123456789abcdef"},
+    )
+    assert resp.status_code == 401
+    mock_call.assert_not_called()
+
+
+def test_api_key_is_checked_before_the_body(anon_client):
+    """An unauthenticated caller learns nothing about what a valid body looks like."""
+    resp = anon_client.post("/improve", json={"text": 123})
+    assert resp.status_code == 401
+
+
+@pytest.mark.parametrize("configured", ["", "too-short"])
+def test_server_without_a_usable_key_refuses_everything(client, monkeypatch, configured):
+    monkeypatch.setenv("GRAMMA2_API_KEY", configured)
+    resp = client.post("/improve", json={"text": "he go to store", "backend": "fake"})
+    assert resp.status_code == 503
+    assert resp.json() == {"error": "server has no API key configured"}
+
+
+def test_empty_key_header_does_not_match_an_empty_config(anon_client, monkeypatch):
+    monkeypatch.setenv("GRAMMA2_API_KEY", "")
+    resp = anon_client.get("/models", headers={"X-Gramma2-Key": ""})
+    assert resp.status_code == 503
+
+
+def test_foreign_host_header_is_rejected():
+    """DNS rebinding: the attacker's page still sends its own hostname."""
+    client = TestClient(
+        app, base_url="http://attacker.example", headers={"X-Gramma2-Key": TEST_API_KEY}
+    )
+    resp = client.post("/improve", json={"text": "he go to store", "backend": "fake"})
+    assert resp.status_code == 400
+
+
+def test_127_0_0_1_host_is_accepted():
+    client = TestClient(
+        app, base_url="http://127.0.0.1:8555", headers={"X-Gramma2-Key": TEST_API_KEY}
+    )
+    resp = client.post("/improve", json={"text": "he go to store", "backend": "fake"})
     assert resp.status_code == 200
-    assert resp.headers["Access-Control-Allow-Origin"] == "*"
+
+
+def test_interactive_docs_are_disabled(client):
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert client.get(path).status_code == 404
+
+
+def test_text_over_the_limit_is_rejected(client):
+    from server.security import MAX_TEXT_LENGTH
+
+    resp = client.post(
+        "/improve", json={"text": "a" * (MAX_TEXT_LENGTH + 1), "backend": "fake"}
+    )
+    assert resp.status_code == 400
+
+
+def test_batch_over_the_limit_is_rejected(client):
+    from server.security import MAX_BATCH_SENTENCES
+
+    resp = client.post(
+        "/improve-batch",
+        json={"sentences": ["ok."] * (MAX_BATCH_SENTENCES + 1), "backend": "fake"},
+    )
+    assert resp.status_code == 400
+
+
+def test_oversized_body_is_rejected_before_parsing(client):
+    from server.security import MAX_BODY_BYTES
+
+    resp = client.post(
+        "/debug-log",
+        content=b"x" * (MAX_BODY_BYTES + 1),
+        headers={"Content-Type": "application/json"},
+    )
+    assert resp.status_code == 413
 
 
 def test_wrong_path(client):
@@ -736,3 +855,141 @@ def test_fenced_json_is_still_accepted(client):
     resp = _local_response(client, '```json\n{"suggestion": "He went to the store."}\n```')
     assert resp.status_code == 200
     assert resp.json()["suggestions"] == ["He went to the store."]
+
+
+# ---------------------------------------------------------------------------
+# Debug log path safety
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("session_id", [
+    "../escaped",
+    "../../tmp/escaped",
+    "/tmp/escaped",
+    "a/b",
+    "a.b",
+    "",
+    "x" * 65,
+])
+def test_debug_log_rejects_session_ids_that_are_not_plain_names(
+    client, monkeypatch, tmp_path, session_id
+):
+    log_dir = tmp_path / "logs" / "debug"
+    monkeypatch.setenv("GRAMMA2_DEBUG_LOG", "1")
+    monkeypatch.setenv("GRAMMA2_DEBUG_LOG_DIR", str(log_dir))
+
+    resp = client.post(
+        "/debug-log", json={"session_id": session_id, "event": "e", "payload": {}}
+    )
+    assert resp.status_code == 400
+    assert not any(tmp_path.rglob("*.jsonl"))
+
+
+def test_improve_rejects_a_traversing_debug_session_id(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("GRAMMA2_DEBUG_LOG", "1")
+    monkeypatch.setenv("GRAMMA2_DEBUG_LOG_DIR", str(tmp_path / "logs"))
+    resp = client.post(
+        "/improve",
+        json={"text": "he go to store", "backend": "fake", "debug_session_id": "../x"},
+    )
+    assert resp.status_code == 400
+    assert not any(tmp_path.rglob("*.jsonl"))
+
+
+def test_extension_style_session_ids_are_accepted(client, monkeypatch, tmp_path):
+    """Both id shapes content.js generates: randomUUID() and its fallback."""
+    log_dir = tmp_path / "logs"
+    monkeypatch.setenv("GRAMMA2_DEBUG_LOG", "1")
+    monkeypatch.setenv("GRAMMA2_DEBUG_LOG_DIR", str(log_dir))
+    for sid in ("0a01fa8b-8931-4695-af7e-0aa5e36cc408", "gramma2-1765440000000-9f3a2b1c"):
+        resp = client.post("/debug-log", json={"session_id": sid, "event": "e"})
+        assert resp.status_code == 200
+        assert (log_dir / f"{sid}.jsonl").exists()
+
+
+def test_append_debug_record_refuses_unsafe_ids_from_any_caller(monkeypatch, tmp_path):
+    from server.debug_log import append_debug_record
+
+    monkeypatch.setenv("GRAMMA2_DEBUG_LOG", "1")
+    monkeypatch.setenv("GRAMMA2_DEBUG_LOG_DIR", str(tmp_path / "logs"))
+    with pytest.raises(ValueError):
+        append_debug_record(str(tmp_path / "outside"), "e", {})
+    assert not any(tmp_path.rglob("*.jsonl"))
+
+
+# ---------------------------------------------------------------------------
+# Codex runs without tools
+# ---------------------------------------------------------------------------
+
+def _run_codex_capturing_command(stdout='{"suggestion": "He went."}'):
+    from server.backends import call_codex
+
+    seen = {}
+
+    def fake_run(cmd, **kwargs):
+        seen["cmd"] = cmd
+        seen["cwd"] = kwargs.get("cwd")
+        return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+
+    with patch("server.backends.subprocess.run", side_effect=fake_run):
+        result = call_codex("he go")
+    return result, seen
+
+
+def test_codex_never_runs_without_its_sandbox():
+    result, seen = _run_codex_capturing_command()
+    cmd = seen["cmd"]
+    assert result == "He went."
+    assert "--dangerously-bypass-approvals-and-sandbox" not in cmd
+    assert cmd[cmd.index("--sandbox") + 1] == "read-only"
+    assert "--ignore-user-config" in cmd
+    assert "--ignore-rules" in cmd
+
+
+def test_codex_has_its_command_tools_disabled():
+    _, seen = _run_codex_capturing_command()
+    cmd = seen["cmd"]
+    disabled = {cmd[i + 1] for i, arg in enumerate(cmd) if arg == "--disable"}
+    assert {"shell_tool", "unified_exec", "code_mode_host", "apps", "plugins",
+            "browser_use", "computer_use"} <= disabled
+    assert 'web_search="disabled"' in cmd
+
+
+def test_codex_runs_in_an_empty_throwaway_directory():
+    import os
+
+    _, seen = _run_codex_capturing_command()
+    workdir = seen["cwd"]
+    assert workdir and os.path.basename(workdir).startswith("gramma2-codex-")
+    assert seen["cmd"][seen["cmd"].index("-C") + 1] == workdir
+    # Removed afterwards, so nothing persists between requests.
+    assert not os.path.exists(workdir)
+
+
+def test_codex_prompt_goes_through_stdin_not_argv():
+    from server.backends import call_codex
+
+    with patch("server.backends.subprocess.run") as run:
+        run.return_value = subprocess.CompletedProcess([], 0, stdout='{"suggestion": "x y"}', stderr="")
+        call_codex("$(touch /tmp/pwned) ; rm -rf ~")
+    cmd = run.call_args.args[0]
+    assert not any("pwned" in part for part in cmd)
+    assert "$(touch /tmp/pwned)" in run.call_args.kwargs["input"]
+    assert cmd[-1] == "-"
+
+
+# ---------------------------------------------------------------------------
+# Startup
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("configured", ["", "short"])
+def test_server_refuses_to_start_without_a_usable_key(monkeypatch, configured):
+    from server import main as server_main
+
+    monkeypatch.setenv("GRAMMA2_API_KEY", configured)
+    with patch.object(server_main, "warmup_model") as warmup, \
+         patch.object(server_main.uvicorn, "run") as run:
+        with pytest.raises(SystemExit) as exc:
+            server_main.main()
+    assert exc.value.code == 1
+    warmup.assert_not_called()
+    run.assert_not_called()

@@ -8,6 +8,7 @@ from conftest import (
     _DEFAULT_MOCK_MODELS,
     SEEDED_LOCAL_LABEL,
     SEEDED_LOCAL_MODEL,
+    TEST_API_KEY,
     set_model_storage,
 )
 
@@ -22,7 +23,17 @@ def seed_local_model(browser_context, extension_id):
     set_model_storage(browser_context, extension_id, {
         "enabledModels": [SEEDED_LOCAL_MODEL],
         "cachedModels": _DEFAULT_MOCK_MODELS,
+        # The mock server answers 401 without it, like the real one.
+        "apiKey": TEST_API_KEY,
     })
+
+
+@pytest.fixture
+def wrong_api_key(browser_context, extension_id):
+    """Store a key the server rejects, then restore the working one."""
+    set_model_storage(browser_context, extension_id, {"apiKey": "not-the-right-key-000"})
+    yield
+    set_model_storage(browser_context, extension_id, {"apiKey": TEST_API_KEY})
 
 
 def _actionable_rows(page):
@@ -2313,7 +2324,7 @@ def test_popup_falls_back_to_cached_models_when_server_is_down(
     popup = _open_popup_with_models(browser_context, extension_id)
     expect(popup.locator(".model-row label")).to_have_count(1)
     expect(popup.locator("#models-status")).to_have_class(re.compile(r"error"))
-    assert "Cannot reach server" in popup.locator("#models-status").inner_text()
+    assert "Ollama is unreachable" in popup.locator("#models-status").inner_text()
     popup.close()
 
 
@@ -2650,3 +2661,154 @@ def test_unchanged_sentences_are_not_listed_as_skipped(page, browser_context, ex
     expect(page.locator(".gramma2-block-ignored")).to_have_count(0)
     assert "This sentence is perfect" not in page.locator(".gramma2-popup").inner_text()
     expect(_actionable_rows(page)).to_have_count(3)
+
+
+# ---------------------------------------------------------------------------
+# API key
+# ---------------------------------------------------------------------------
+
+def test_requests_carry_the_api_key(page, improve_requests):
+    """The mock answers 401 without the key, so a suggestion proves it was sent."""
+    page.click("#test-input")
+    _click_icon_and_pick_local(page)
+    expect(page.locator(".gramma2-suggestion")).to_have_count(1, timeout=5000)
+    assert len(improve_requests) == 1
+
+
+def test_overlay_explains_a_rejected_api_key(page, wrong_api_key):
+    page.click("#test-input")
+    _click_icon_and_pick_local(page)
+    error = page.locator(".gramma2-error")
+    expect(error).to_be_visible(timeout=5000)
+    expect(error).to_contain_text("API key rejected")
+    expect(page.locator(".gramma2-suggestion")).to_have_count(0)
+
+
+def test_popup_shows_the_stored_api_key_masked(browser_context, extension_id):
+    popup = _open_popup_with_models(browser_context, extension_id)
+    field = popup.locator("#api-key")
+    assert field.get_attribute("type") == "password"
+    expect(field).to_have_value(TEST_API_KEY)
+    popup.close()
+
+
+def test_popup_says_when_the_api_key_is_rejected(
+    browser_context, extension_id, wrong_api_key
+):
+    popup = _open_popup(browser_context, extension_id)
+    status = popup.locator("#models-status")
+    expect(status).to_have_class(re.compile(r"error"), timeout=5000)
+    expect(status).to_contain_text("API key rejected")
+    popup.close()
+
+
+def test_entering_the_api_key_in_the_popup_saves_it_and_reloads_models(
+    browser_context, extension_id, wrong_api_key, clean_model_storage
+):
+    popup = _open_popup(browser_context, extension_id)
+    expect(popup.locator("#models-status")).to_contain_text("API key rejected", timeout=5000)
+
+    popup.locator("#api-key").fill(TEST_API_KEY)
+    expect(popup.locator("#api-key-saved-hint")).to_have_class(re.compile(r"visible"), timeout=2000)
+    expect(popup.locator(".model-row label")).to_have_count(2, timeout=5000)
+    expect(popup.locator("#models-status")).not_to_have_class(re.compile(r"error"))
+
+    stored = popup.evaluate(
+        "() => new Promise(r => chrome.storage.local.get({apiKey: ''}, v => r(v.apiKey)))"
+    )
+    assert stored == TEST_API_KEY
+    popup.close()
+
+
+# ---------------------------------------------------------------------------
+# Test connection button
+# ---------------------------------------------------------------------------
+
+def _test_connection(popup):
+    popup.locator("#test-connection").click()
+    result = popup.locator("#test-result")
+    expect(result).not_to_be_empty(timeout=7000)
+    expect(popup.locator("#test-connection")).to_be_enabled()
+    return result
+
+
+def test_test_connection_reports_success_with_details(browser_context, extension_id):
+    popup = _open_popup_with_models(browser_context, extension_id)
+    result = _test_connection(popup)
+    expect(result).to_have_attribute("data-level", "ok")
+    expect(result).to_have_text("Connected · Ollama: 2 models · Codex: available")
+    popup.close()
+
+
+def test_test_connection_says_when_codex_is_missing(browser_context, extension_id, no_codex):
+    popup = _open_popup_with_models(browser_context, extension_id)
+    expect(_test_connection(popup)).to_contain_text("Codex: not installed")
+    popup.close()
+
+
+def test_test_connection_warns_when_only_ollama_is_down(
+    browser_context, extension_id, models_unavailable
+):
+    popup = _open_popup(browser_context, extension_id)
+    result = _test_connection(popup)
+    expect(result).to_have_attribute("data-level", "warning")
+    expect(result).to_have_text("Server and key OK, but Ollama is unreachable")
+    popup.close()
+
+
+def test_test_connection_reports_a_rejected_key(browser_context, extension_id, wrong_api_key):
+    popup = _open_popup(browser_context, extension_id)
+    result = _test_connection(popup)
+    expect(result).to_have_attribute("data-level", "error")
+    expect(result).to_have_text("API key rejected")
+    popup.close()
+
+
+def test_test_connection_reports_a_server_without_a_key(
+    browser_context, extension_id, mock_models
+):
+    mock_models.force_response(503, '{"error": "server has no API key configured"}')
+    popup = _open_popup(browser_context, extension_id)
+    expect(_test_connection(popup)).to_have_text("Server has no GRAMMA2_API_KEY set")
+    popup.close()
+
+
+def test_test_connection_explains_the_host_check(browser_context, extension_id, mock_models):
+    # What Starlette's TrustedHostMiddleware sends for a foreign Host header.
+    mock_models.force_response(400, "Invalid host header", "text/plain")
+    popup = _open_popup(browser_context, extension_id)
+    result = _test_connection(popup)
+    expect(result).to_contain_text("Server refused the host name")
+    expect(result).to_contain_text("GRAMMA2_ALLOWED_HOSTS")
+    # The model list says the same, not a misleading "Cannot reach server".
+    expect(popup.locator("#models-status")).to_contain_text("Server refused the host name")
+    popup.close()
+
+
+def test_test_connection_reports_an_unreachable_server(browser_context, extension_id):
+    popup = _open_popup(browser_context, extension_id)
+    try:
+        # Nothing listens on port 9; type rather than seed, since the test
+        # must use what is in the field.
+        popup.locator("#server-address").fill("http://127.0.0.1:9")
+        result = _test_connection(popup)
+        expect(result).to_have_attribute("data-level", "error")
+        expect(result).to_have_text("Cannot reach the server at http://127.0.0.1:9")
+    finally:
+        popup.evaluate("chrome.storage.local.set({serverAddress: 'http://localhost:8555'})")
+        popup.wait_for_timeout(150)
+        popup.close()
+
+
+def test_test_connection_uses_the_key_as_typed_and_saves_it(
+    browser_context, extension_id, wrong_api_key
+):
+    popup = _open_popup(browser_context, extension_id)
+    # Click straight after typing: the debounced save has not fired yet.
+    popup.locator("#api-key").fill(TEST_API_KEY)
+    expect(_test_connection(popup)).to_have_attribute("data-level", "ok")
+    stored = popup.evaluate(
+        "() => new Promise(r => chrome.storage.local.get({apiKey: ''}, v => r(v.apiKey)))"
+    )
+    assert stored == TEST_API_KEY
+    popup.close()

@@ -5,6 +5,8 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
+from .security import is_safe_debug_id
+
 _debug_log_lock = Lock()
 DEBUG_LOG_ENV = "GRAMMA2_DEBUG_LOG"
 DEBUG_LOG_DIR_ENV = "GRAMMA2_DEBUG_LOG_DIR"
@@ -27,6 +29,10 @@ def append_debug_record(
 ) -> None:
     if not debug_logging_enabled() or not session_id or not session_id.strip():
         return
+    # The id becomes a file name. The API already validates it; this guards
+    # every other caller, so nothing can write outside the log directory.
+    if not is_safe_debug_id(session_id):
+        raise ValueError("invalid debug session id")
 
     log_dir = debug_log_dir()
     log_dir.mkdir(parents=True, exist_ok=True)

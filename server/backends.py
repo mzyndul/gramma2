@@ -2,6 +2,8 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
+import threading
 import urllib.error
 import urllib.request
 
@@ -183,6 +185,55 @@ def call_local(
     return _parse_suggestion(raw_output, model=model)
 
 
+# Codex features that hand the model a tool. Correcting grammar needs none of
+# them, and each one is a way for injected text to act on this machine.
+CODEX_DISABLED_FEATURES = (
+    "shell_tool",
+    "unified_exec",
+    "code_mode_host",
+    "apps",
+    "plugins",
+    "browser_use",
+    "browser_use_external",
+    "computer_use",
+    "in_app_browser",
+    "hooks",
+    "goals",
+    "image_generation",
+    "multi_agent",
+    "view_image",
+)
+
+# Most Codex processes alive at once, across all requests.
+MAX_CONCURRENT_CODEX = 3
+_codex_slots = threading.BoundedSemaphore(MAX_CONCURRENT_CODEX)
+
+
+def codex_command(workdir: str) -> list[str]:
+    """Build the `codex exec` command line: a model call with no usable tools.
+
+    Defence in depth, since no single switch removes every tool:
+    - --sandbox read-only: anything that does run cannot write or use the network.
+    - --ignore-user-config / --ignore-rules: skip ~/.codex config, so MCP
+      servers, plugins and approval rules set up for interactive use do not apply.
+    - --disable ...: remove the tools themselves.
+    """
+    cmd = [
+        "codex", "exec",
+        "--skip-git-repo-check",
+        "--ephemeral",
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--sandbox", "read-only",
+        "-C", workdir,
+        "-c", 'web_search="disabled"',
+    ]
+    for feature in CODEX_DISABLED_FEATURES:
+        cmd += ["--disable", feature]
+    cmd += ["-m", CODEX_MODEL, "-"]
+    return cmd
+
+
 def call_codex(
     text: str,
     *,
@@ -192,12 +243,15 @@ def call_codex(
 ) -> str:
     template = get_prompt_template(context)
     prompt_text = template.format(text=text)
-    proc = subprocess.run(
-        ["codex", "exec", "--skip-git-repo-check", "--ephemeral",
-         "--dangerously-bypass-approvals-and-sandbox", "-m", CODEX_MODEL, "-"],
-        input=prompt_text,
-        capture_output=True, text=True, timeout=60,
-    )
+    # The text comes from whatever page the user is on, so it can carry a prompt
+    # injection. Run in an empty directory so there is nothing nearby to read.
+    with _codex_slots, tempfile.TemporaryDirectory(prefix="gramma2-codex-") as workdir:
+        proc = subprocess.run(
+            codex_command(workdir),
+            input=prompt_text,
+            capture_output=True, text=True, timeout=60,
+            cwd=workdir,
+        )
     if proc.returncode != 0:
         raise RuntimeError(f"Codex failed (exit {proc.returncode}): {proc.stderr.strip()}")
     if not proc.stdout.strip():
