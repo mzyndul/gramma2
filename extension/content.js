@@ -1146,17 +1146,53 @@ function createRangeFromOffsets(el, startOffset, endOffset) {
 
 function setTextOnElement(el, text) {
   if (el.isContentEditable) {
-    // Try to select-all and replace via execCommand (preserves undo stack)
-    el.focus();
-    document.execCommand('selectAll');
-    const ok = document.execCommand('insertText', false, text);
-    if (!ok) {
-      el.innerText = text;
-    }
-  } else {
-    el.value = text;
+    replaceAllContentEditableText(el, text);
+    return;
+  }
+  el.value = text;
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+// Replace everything in a contenteditable with plain text, keeping line breaks.
+// execCommand fires no beforeinput, so editors that keep their own model
+// (Slack, Quill, ProseMirror, Lexical) only see raw DOM mutations and
+// reconcile multi-line text into a single line. Every one of them handles a
+// multi-line paste, so offer the text as a paste first. A plain
+// contenteditable ignores a synthetic paste; insertText then splits the
+// lines into paragraphs natively.
+function replaceAllContentEditableText(el, text) {
+  el.focus();
+  document.execCommand('selectAll');
+  if (text.includes("\n") && pasteIntoEditor(el, text)) {
+    debugLog("whole_field_applied", { via: "paste", lines: text.split("\n").length });
+    return true;
+  }
+  // insertText preserves the undo stack
+  const ok = document.execCommand('insertText', false, text);
+  if (!ok) {
+    el.innerText = text;
   }
   el.dispatchEvent(new Event("input", { bubbles: true }));
+  debugLog("whole_field_applied", { via: ok ? "insertText" : "innerText" });
+  return true;
+}
+
+// Returns true when a handler on the page took the paste (preventDefault).
+function pasteIntoEditor(el, text) {
+  let data;
+  try {
+    data = new DataTransfer();
+    data.setData("text/plain", text);
+  } catch {
+    return false;
+  }
+  const event = new ClipboardEvent("paste", {
+    clipboardData: data,
+    bubbles: true,
+    cancelable: true,
+  });
+  el.dispatchEvent(event);
+  return event.defaultPrevented;
 }
 
 function escapeHtml(str) {
@@ -2064,15 +2100,8 @@ function applyPlainSuggestionInRichFallback(suggestion) {
     return true;
   }
 
-  // Whole-field replacement — select all and replace via execCommand
-  popupTarget.focus();
-  document.execCommand('selectAll');
-  const ok = document.execCommand('insertText', false, suggestion);
-  if (!ok) {
-    popupTarget.innerText = suggestion;
-    popupTarget.dispatchEvent(new Event("input", { bubbles: true }));
-  }
-  return true;
+  // Whole-field replacement
+  return replaceAllContentEditableText(popupTarget, suggestion);
 }
 
 function showRichTextFallback(suggestion) {

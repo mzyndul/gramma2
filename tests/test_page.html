@@ -38,6 +38,12 @@
   <h2>Inline Formatting Preservation Test</h2>
   <div id="test-inline-fmt" class="editable" contenteditable="true"><p><strong>Build hygiene</strong> — catching mistakes at analysis time instead of runtime, especially around override signatures</p><p>Use <code>git diff</code> to compare the <code>HEAD</code> with the commit hash</p><p>The <em>deployment</em> pipeline dont run tests and <strong>nobody</strong> dont knows why</p><p>* <strong>Tooling:</strong> Implement a scheduled task (e.g., a daily <code>cron</code> job).</p></div>
 
+  <h2>Model-backed editor (handles paste itself, like Slack/Quill)</h2>
+  <div id="test-paste-editor" class="editable" contenteditable="true"><p>Hi <strong>team</strong>,</p><p>the deploy go out today.</p><p>- check logs</p></div>
+
+  <h2>Multi-line plain rich contenteditable</h2>
+  <div id="test-multiline-rich" class="editable" contenteditable="true"><p>Hi <em>all</em>,</p><p>we was late.</p></div>
+
   <h2>Open Shadow DOM Input</h2>
   <div id="shadow-host"></div>
 
@@ -54,6 +60,21 @@
       <input id="shadow-input" type="text" value="My shadow dom sentence are broken too." style="width:100%;padding:10px;font-size:16px;box-sizing:border-box;">
     `;
     root.appendChild(wrapper);
+
+    // Mimics an editor that owns its model: it applies pastes itself, one
+    // paragraph per line, and records that it did.
+    const pasteEditor = document.getElementById("test-paste-editor");
+    pasteEditor.addEventListener("paste", (e) => {
+      e.preventDefault();
+      const text = e.clipboardData.getData("text/plain");
+      pasteEditor.innerHTML = "";
+      for (const line of text.split("\n")) {
+        const p = document.createElement("p");
+        if (line) p.textContent = line; else p.appendChild(document.createElement("br"));
+        pasteEditor.appendChild(p);
+      }
+      pasteEditor.dataset.pastes = String(Number(pasteEditor.dataset.pastes || 0) + 1);
+    });
   </script>
 </body>
 </html>

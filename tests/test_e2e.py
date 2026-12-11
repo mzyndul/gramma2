@@ -922,6 +922,43 @@ def test_rich_whole_field_apply_plain_uses_execcommand(page):
     assert restored == "He go store."
 
 
+def _apply_whole_field_as_plain(page, el_id):
+    page.click(f"#{el_id}")
+    _click_icon_and_pick_local(page)
+    suggestion = page.locator(".gramma2-suggestion")
+    expect(suggestion.first).to_be_visible(timeout=5000)
+    suggestion.first.click()
+    expect(page.locator(".gramma2-apply-plain")).to_be_visible()
+    page.locator(".gramma2-apply-plain").click()
+
+
+def test_rich_whole_field_apply_plain_pastes_multiline_into_editor(page):
+    """Editors with their own model get multi-line text as a paste, so lines survive."""
+    el_id = "test-paste-editor"
+    _apply_whole_field_as_plain(page, el_id)
+
+    editor = page.locator(f"#{el_id}")
+    assert editor.get_attribute("data-pastes") == "1"
+    lines = [t for t in editor.locator("p").all_inner_texts() if t.strip()]
+    assert lines[0].startswith("Fixed: Hi team,")
+    assert lines[1:] == ["the deploy go out today.", "- check logs"]
+
+
+def test_rich_whole_field_apply_plain_keeps_lines_in_plain_contenteditable(page):
+    """With no paste handler, insertText still splits the lines natively."""
+    el_id = "test-multiline-rich"
+    _apply_whole_field_as_plain(page, el_id)
+
+    lines = [l for l in page.inner_text(f"#{el_id}").split("\n") if l.strip()]
+    assert lines == ["Fixed: Hi all,", "we was late."]
+
+    # insertText path keeps undo working
+    page.click(f"#{el_id}")
+    page.keyboard.press("Control+z")
+    page.wait_for_timeout(200)
+    assert "Fixed:" not in page.inner_text(f"#{el_id}")
+
+
 def test_rich_selection_within_single_text_node(page):
     """Selecting text entirely within one text node (no formatting boundary) should work directly."""
     el_id = "test-rich-contenteditable"
